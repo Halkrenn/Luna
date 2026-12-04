@@ -86,7 +86,11 @@ function D.OnQuestAccepted(questID)
   local rec = ensureQuest(questID)
   local qLog = findQuestInLog(questID)
   if not rec.title then
-    local t = (qLog and qLog.title) or (C_QuestLog and C_QuestLog.GetTitleForQuestID and select(2, pcall(C_QuestLog.GetTitleForQuestID, questID)))
+    local t = qLog and qLog.title
+    if (not t or t == "") and C_QuestLog and C_QuestLog.GetTitleForQuestID then
+      local okT, qt = pcall(C_QuestLog.GetTitleForQuestID, questID)
+      if okT then t = qt end
+    end
     t = API.Clean(t)
     if type(t) == "string" and t ~= "" then rec.title = t end
   end

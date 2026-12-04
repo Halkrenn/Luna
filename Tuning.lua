@@ -42,7 +42,8 @@ local function resolveQuestTitle(questID, title, entry)
   if entry and entry.title and entry.title ~= "" and entry.title ~= "?" then return entry.title end
   if C_QuestLog and C_QuestLog.GetTitleForQuestID then
     local ok, t = pcall(C_QuestLog.GetTitleForQuestID, questID)
-    if ok and t and t ~= "" then return t end
+    t = ok and (Luna.API and Luna.API.Clean and Luna.API.Clean(t) or t) or nil
+    if type(t) == "string" and t ~= "" then return t end
   end
   if Luna.Questie and Luna.Questie.QuestTitle then
     local t = Luna.Questie.QuestTitle(questID)

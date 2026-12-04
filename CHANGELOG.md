@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.12-beta
+- Fixed cave keyword false positives on words like *examine*, *mineral*, and *scavenger*, and prevented inns or town buildings from being learned as cave entrances.
+- Cached cave entrance and objective progress lookups inside the 20 FPS on-screen arrow loop to eliminate per-frame allocations.
+- Hardened peer-to-peer version checks against secret values and numeric pre-release ordering (e.g., `beta10` > `beta2`).
+- Replaced unsafe `select(2, pcall(...))` and uncleaned client return checks in `Steps.lua`, `DataStore.lua`, `AutoQuest.lua`, and `Tuning.lua`.
+- Fixed the `/luna arrow` message when an in-bag quest-starter item is the active step.
+
 ## 0.9.11-beta
 - Cleaned up the main **Menu** for players (questing actions on top, `Help > Report a bug / feedback...` at the bottom) and tucked diagnostics, tuning, errors, and `LunaDB recorder` into a **`Developer tools...`** submenu behind `/luna dev`.
 - Fixed popup menu text overflow by auto-fitting menu width to the widest item and clamping row labels inside the border.

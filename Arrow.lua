@@ -167,6 +167,33 @@ local function mobText(step, t, here)
   return mobCacheText:format(here and "Mobs here" or "Mobs there")
 end
 
+local entCacheTarget, entCacheStep, entCacheIn, entCacheAt, entCacheVal
+local progCacheStep, progCacheText, progCacheArea, progCacheAt, progCacheLines
+local hintCacheKey, hintCacheVal
+
+local function cachedEntrance(t, step)
+  local now = GetTime and GetTime() or 0
+  local indoors = (IsIndoors and IsIndoors()) and true or false
+  if entCacheTarget == t and entCacheStep == step and entCacheIn == indoors and (now - (entCacheAt or 0)) < 0.5 then
+    return entCacheVal
+  end
+  entCacheTarget, entCacheStep, entCacheIn, entCacheAt = t, step, indoors, now
+  entCacheVal = Luna.Locate and Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(t, step) or nil
+  return entCacheVal
+end
+
+local function cachedProgress(step, isArea)
+  if not (isArea and Luna.Steps and Luna.Steps.ProgressLines) then return nil end
+  local now = GetTime and GetTime() or 0
+  local txt = step and step.text
+  if progCacheStep == step and progCacheText == txt and progCacheArea == isArea and (now - (progCacheAt or 0)) < 1.0 then
+    return progCacheLines
+  end
+  progCacheStep, progCacheText, progCacheArea, progCacheAt = step, txt, isArea, now
+  progCacheLines = Luna.Steps.ProgressLines(step, 2)
+  return progCacheLines
+end
+
 local function draw(self)
 
   local step = Luna.state.steps and Luna.state.steps[1]
@@ -183,7 +210,7 @@ local function draw(self)
     end
     return
   end
-  local ent = Luna.Locate and Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(t, step)
+  local ent = cachedEntrance(t, step)
   local navT = ent or t
   local me = playerNow()
   local angle, yards
@@ -203,14 +230,16 @@ local function draw(self)
   if ent then
     title = title .. "\n|cff66ccffEnter " .. (ent.entranceKind or "cave") .. ": " .. (ent.entranceName or "entrance") .. "|r"
   elseif self.inArea ~= stepKey and Luna.Locate and Luna.Locate.CaveHint then
-    local hint = Luna.Locate.CaveHint(step, t)
-    if hint then title = title .. "\n|cff66ccff(" .. hint .. ")|r" end
-  end
-  if isArea and Luna.Steps and Luna.Steps.ProgressLines then
-    local prog = Luna.Steps.ProgressLines(step, 2)
-    if #prog > 0 then
-      title = title .. "\n|cffcccccc" .. table.concat(prog, "\n") .. "|r"
+    local ck = stepKey .. ":" .. tostring(t)
+    if hintCacheKey ~= ck then
+      hintCacheKey = ck
+      hintCacheVal = Luna.Locate.CaveHint(step, t) or false
     end
+    if hintCacheVal then title = title .. "\n|cff66ccff(" .. hintCacheVal .. ")|r" end
+  end
+  local prog = cachedProgress(step, isArea)
+  if prog and #prog > 0 then
+    title = title .. "\n|cffcccccc" .. table.concat(prog, "\n") .. "|r"
   end
   self.title:SetText(title)
   if not yards then

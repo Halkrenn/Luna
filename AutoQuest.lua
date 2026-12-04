@@ -109,9 +109,11 @@ end
 local function onProgress()
   if not Luna.db.autoTurnIn then return end
   local okC, completable = try(IsQuestCompletable)
-  if not (okC and completable) then return end
+  completable = okC and Luna.API.Clean(completable)
+  if not completable then return end
   local okM, money = try(GetQuestMoneyToGet)
-  if okM and (money or 0) > 0 then return end -- quest costs gold: you decide
+  money = okM and Luna.API.Clean(money) or 0
+  if type(money) == "number" and money > 0 then return end -- quest costs gold: you decide
   try(CompleteQuest)
 end
 
@@ -120,7 +122,8 @@ local function onComplete()
   if not Luna.db.autoTurnIn then return end
   local ok, choices = try(GetNumQuestChoices)
   if not ok then return end
-  if (choices or 0) > 1 then
+  choices = Luna.API.Clean(choices) or 0
+  if type(choices) == "number" and choices > 1 then
     Luna.Print("Pick your reward - Luna doesn't choose for you.")
     return
   end

@@ -11,7 +11,7 @@
 local ADDON_NAME, Luna = ...
 _G.Luna = Luna -- also reachable in-game with /dump Luna.state (handy for debugging)
 
-Luna.VERSION = "0.9.11-beta"
+Luna.VERSION = "0.9.12-beta"
 Luna.REPO_URL = "https://github.com/Halkrenn/Luna"
 Luna.ISSUES_URL = "https://github.com/Halkrenn/Luna/issues/new"
 
@@ -175,6 +175,82 @@ function Luna.RequestRefresh(reason)
 end
 
 ---------------------------------------------------------------------------
+-- Peer-to-peer version check (guild / group addon messages)
+---------------------------------------------------------------------------
+local VER_PREFIX = "LunaVer"
+local VER_COOLDOWN = 300
+local lastVerSent = {}
+local notifiedVersion = Luna.VERSION
+
+local function parseVersion(v)
+  if type(v) ~= "string" or #v > 24 or not v:match("^%d+%.%d+%.%d+[%-%.%w]*$") then return nil end
+  local maj, min, pat, pre = v:match("^(%d+)%.(%d+)%.(%d+)%-?(.*)$")
+  return tonumber(maj), tonumber(min), tonumber(pat), pre or ""
+end
+
+local function isNewerVersion(candidate, current)
+  local a1, a2, a3, ap = parseVersion(candidate)
+  local b1, b2, b3, bp = parseVersion(current)
+  if not (a1 and b1) then return false end
+  if a1 ~= b1 then return a1 > b1 end
+  if a2 ~= b2 then return a2 > b2 end
+  if a3 ~= b3 then return a3 > b3 end
+  if ap == bp then return false end
+  if ap == "" then return true end
+  if bp == "" then return false end
+  local at, an = ap:match("^(.-)(%d*)$")
+  local bt, bn = bp:match("^(.-)(%d*)$")
+  if at ~= bt then return at > bt end
+  if an ~= "" and bn ~= "" then return tonumber(an) > tonumber(bn) end
+  return ap > bp
+end
+
+local function sendVersion(channel)
+  if Luna.inCombat or not channel then return end
+  local now = GetTime and GetTime() or 0
+  if lastVerSent[channel] and (now - lastVerSent[channel]) < VER_COOLDOWN then return end
+  local sendFn = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
+  if not sendFn then return end
+  lastVerSent[channel] = now
+  pcall(sendFn, VER_PREFIX, "V:" .. tostring(Luna.VERSION), channel)
+end
+
+function Luna.BroadcastVersion(scope)
+  if scope == "all" and IsInGuild and IsInGuild() then
+    sendVersion("GUILD")
+  end
+  if scope == "all" or scope == "group" then
+    local ch
+    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+      ch = "INSTANCE_CHAT"
+    elseif IsInRaid and IsInRaid() then
+      ch = "RAID"
+    elseif IsInGroup and IsInGroup() then
+      ch = "PARTY"
+    end
+    if ch then sendVersion(ch) end
+  end
+end
+
+local function onVersionMessage(prefix, text, channel)
+  local clean = Luna.API and Luna.API.Clean
+  if clean then
+    prefix, text, channel = clean(prefix), clean(text), clean(channel)
+  end
+  if prefix ~= VER_PREFIX or type(text) ~= "string" then return end
+  local ver = text:match("^V:(.+)$")
+  if not ver or not parseVersion(ver) then return end
+  if isNewerVersion(ver, notifiedVersion) then
+    notifiedVersion = ver
+    Luna.state.latestVersion = ver
+    Luna.Print(("Version %s is available (you have %s). Please update."):format(ver, Luna.VERSION))
+  elseif isNewerVersion(Luna.VERSION, ver)
+     and (channel == "GUILD" or channel == "PARTY" or channel == "RAID" or channel == "INSTANCE_CHAT") then
+    sendVersion(channel)
+  end
+end
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local eventFrame = CreateFrame("Frame")
@@ -219,10 +295,13 @@ safeRegister("TRAINER_SHOW")           -- at your class trainer: learn when new 
 safeRegister("TRAINER_UPDATE")
 safeRegister("AUCTION_HOUSE_SHOW")     -- at the Auction House: print the quest shopping list (Prep.lua)
 safeRegister("MERCHANT_SHOW")          -- at a vendor: optional auto-sell grey junk (AutoQuest.lua)
+safeRegister("CHAT_MSG_ADDON")         -- peer-to-peer version check
 for _, e in ipairs(REFRESH_EVENTS) do safeRegister(e) end
 
 function Luna.OnLogin()
   Luna.inCombat = (InCombatLockdown and InCombatLockdown()) or false
+  local reg = (C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) or RegisterAddonMessagePrefix
+  if reg then pcall(reg, VER_PREFIX) end
   Luna.Nav.Init() -- arrow back on if it was on last time
   Luna.Panel.Create()
   Luna.SafeCall("on-screen arrow", Luna.Arrow.Create)
@@ -232,6 +311,7 @@ function Luna.OnLogin()
   if Luna.Travel and Luna.Travel.Init then Luna.SafeCall("travel init", Luna.Travel.Init) end
   Luna.Print("v" .. Luna.VERSION .. " loaded. /luna shows the panel, /luna help lists commands.")
   Luna.RequestRefresh("login")
+  C_Timer.After(5, function() Luna.SafeCall("version check", Luna.BroadcastVersion, "all") end)
   -- Light 1-second timer that only updates the distance text (not an OnUpdate loop).
   C_Timer.NewTicker(1, function()
     Luna.SafeCall("distance", Luna.Panel.UpdateDistance)
@@ -239,13 +319,18 @@ function Luna.OnLogin()
   end)
 end
 
-function Luna.OnEvent(event, arg1, arg2)
+function Luna.OnEvent(event, arg1, arg2, arg3, arg4)
   if event == "ADDON_LOADED" then
     if arg1 == ADDON_NAME then Luna.InitDB() end
     return
   elseif event == "PLAYER_LOGIN" then
     Luna.OnLogin()
     return
+  elseif event == "CHAT_MSG_ADDON" then
+    onVersionMessage(arg1, arg2, arg3)
+    return
+  elseif event == "GROUP_ROSTER_UPDATE" then
+    Luna.SafeCall("version check", Luna.BroadcastVersion, "group")
   elseif event == "PLAYER_REGEN_DISABLED" then
     Luna.inCombat = true
     if Luna.Panel then Luna.Panel.Update() end

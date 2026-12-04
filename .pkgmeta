@@ -5,10 +5,12 @@ manual-changelog:
   markup-type: markdown
 
 ignore:
+  - .agents
   - .github
   - .gitignore
   - .gitattributes
   - .pkgmeta
+  - AGENTS.md
   - CHANGELOG.md
   - README.md
   - docs

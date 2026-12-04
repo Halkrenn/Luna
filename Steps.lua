@@ -625,21 +625,27 @@ function S.Compute()
       end
       finishFocused(steps)
       return
-    elseif (Luna.Questie and Luna.Questie.IsQuestCompleted and Luna.Questie.IsQuestCompleted(fqID))
-       or (C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted and select(2, pcall(C_QuestLog.IsQuestFlaggedCompleted, fqID))) then
-      local nextID, nextTitle
-      if Luna.Questie.NextInChain then
-        nextID, nextTitle = Luna.Questie.NextInChain(fqID)
+    else
+      local done = Luna.Questie and Luna.Questie.IsQuestCompleted and Luna.Questie.IsQuestCompleted(fqID)
+      if not done and C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+        local okF, flag = pcall(C_QuestLog.IsQuestFlaggedCompleted, fqID)
+        done = okF and Luna.API and Luna.API.Clean and Luna.API.Clean(flag) and true or false
       end
-      if not nextID and Luna.DataStore and Luna.DataStore.NextInChain then
-        nextID, nextTitle = Luna.DataStore.NextInChain(fqID)
-      end
-      if nextID then
-        Luna.db.focusQuest[charKey()] = { questID = nextID, title = nextTitle or ("Quest " .. tostring(nextID)) }
-        fqID, fqTitle = nextID, nextTitle
-      else
-        Luna.db.focusQuest[charKey()] = nil
-        fqID = nil
+      if done then
+        local nextID, nextTitle
+        if Luna.Questie.NextInChain then
+          nextID, nextTitle = Luna.Questie.NextInChain(fqID)
+        end
+        if not nextID and Luna.DataStore and Luna.DataStore.NextInChain then
+          nextID, nextTitle = Luna.DataStore.NextInChain(fqID)
+        end
+        if nextID then
+          Luna.db.focusQuest[charKey()] = { questID = nextID, title = nextTitle or ("Quest " .. tostring(nextID)) }
+          fqID, fqTitle = nextID, nextTitle
+        else
+          Luna.db.focusQuest[charKey()] = nil
+          fqID = nil
+        end
       end
     end
 

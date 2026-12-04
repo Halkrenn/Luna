@@ -2,7 +2,7 @@
 ## Title: Luna
 ## Notes: Smart leveling guide & route planner for WoW: Forever. Type /luna
 ## Author: Luna Contributors
-## Version: 0.9.11-beta
+## Version: 0.9.12-beta
 ## SavedVariables: LunaDB
 ## OptionalDeps: QuestieDB, WaypointUI, Auctionator
 ## X-Curse-Project-ID: 1850337

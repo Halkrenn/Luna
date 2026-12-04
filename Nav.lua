@@ -251,6 +251,8 @@ function N.Toggle()
     N.SetFollowing(true)
     if top.useHearth then
       Luna.Print("Arrow on (following your route). Use your Hearthstone first.")
+    elseif top.kind == "use_item" then
+      Luna.Print("Arrow on (following your route). Right-click the quest item in your bags first.")
     else
       Luna.Print(("Arrow on (via %s). It follows your route by itself - no need to click again."):format(
         top.target and N.ProviderName() or "game quest tracking"))

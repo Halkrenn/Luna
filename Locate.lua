@@ -232,16 +232,16 @@ end
 
 local caveHintCache = {}
 local CAVE_PATTERNS = {
-  { pat = "barrow",            label = "Inside barrow den" },
-  { pat = "crypt",             label = "Inside crypt" },
-  { pat = "tomb",              label = "Inside tomb" },
-  { pat = "mine",              label = "Inside mine" },
-  { pat = "grotto",            label = "Inside grotto" },
-  { pat = "cavern",            label = "Inside cavern" },
-  { pat = "tunnel",            label = "Inside tunnel" },
-  { pat = "underground",       label = "Underground" },
-  { pat = "boulderfist hall",  label = "Inside cave (Boulderfist Hall)" },
-  { pat = "cave",              label = "Inside cave" },
+  { pat = "%f[%a]barrow%f[%A]",            label = "Inside barrow den" },
+  { pat = "%f[%a]crypts?%f[%A]",           label = "Inside crypt" },
+  { pat = "%f[%a]tombs?%f[%A]",            label = "Inside tomb" },
+  { pat = "%f[%a]mines?%f[%A]",            label = "Inside mine" },
+  { pat = "%f[%a]grotto%f[%A]",            label = "Inside grotto" },
+  { pat = "%f[%a]caverns?%f[%A]",          label = "Inside cavern" },
+  { pat = "%f[%a]tunnels?%f[%A]",          label = "Inside tunnel" },
+  { pat = "%f[%a]underground%f[%A]",       label = "Underground" },
+  { pat = "boulderfist hall",              label = "Inside cave (Boulderfist Hall)" },
+  { pat = "%f[%a]caves?%f[%A]",            label = "Inside cave" },
 }
 
 -- Keyword-based cave/mine hint for unmapped caves while outdoors.
@@ -265,7 +265,7 @@ function Loc.CaveHint(step, t)
   local hay = table.concat(chunks, " "):lower()
   local found = false
   for _, rule in ipairs(CAVE_PATTERNS) do
-    if hay:find(rule.pat, 1, true) then
+    if hay:find(rule.pat) then
       found = rule.label
       break
     end
@@ -275,16 +275,17 @@ function Loc.CaveHint(step, t)
 end
 
 local wasIndoors = false
--- Learns cave entrances automatically when transitioning outdoors -> indoors near a step target.
+-- Learns cave entrances automatically when transitioning outdoors -> indoors near an objective.
 function Loc.OnIndoorsChanged()
   local nowIn = (IsIndoors and IsIndoors()) and true or false
   local entered = nowIn and not wasIndoors
   wasIndoors = nowIn
   if not entered or not Luna.db then return end
+  if IsResting and IsResting() then return end -- skip inns, taverns, and capital buildings
   local step = Luna.state.steps and Luna.state.steps[1]
   local t = step and step.target
   if not (step and t and t.mapID and t.x and t.y) then return end
-  if step.kind ~= "objective" and step.kind ~= "turnin" and step.kind ~= "pickup" then return end
+  if step.kind ~= "objective" then return end
   local loc = API.GetLocation()
   if not (loc and loc.mapID == t.mapID and loc.x and loc.y) then return end
   local pw = Loc.PlayerWorld()
