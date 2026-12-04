@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9-beta
+- Scans your bags for dropped quest-starter items (`This Item Begins a Quest`) and surfaces **`Start quest: <Item>`** (`Right-click in your bags to accept`) right at the top of your route.
+- Annotates active objective steps with **`Bonus drop:`** hints when mobs or objects at your current quest camp drop a quest-starter item.
+
 ## 0.9.8-beta
 - Included **Wanted Board** (`WANTED: ...`) quests as automatic town pickups in all pacing modes (including orange Wanted quests, which are picked up at the board without forcing high-level fights onto your route yet).
 - Changed object-starter hints from `Talk to: Wanted Board` to `Check: Wanted Board`.

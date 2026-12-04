@@ -14,17 +14,63 @@ local MAX_EVENTS = 50
 local EXPLICIT_REASONS = {
   skip = true, back = true, pin = true, unpin = true, avoid = true,
   ["avoid clear"] = true, unavoid = true, difficulty = true, style = true,
-  focus = true, unfocus = true,
+  focus = true, unfocus = true, classPriority = true,
   QUEST_TURNED_IN = true, QUEST_ACCEPTED = true, PLAYER_LEVEL_UP = true,
+  ZONE_CHANGED_NEW_AREA = true,
   login = true, reset = true, ["pickup scan"] = true, unignore = true,
-  ["not offered"] = true,
+  ["not offered"] = true, ["real mob level"] = true, arrived = true,
 }
 
-local prevTop          -- { questID, kind, title, distance }
-local lastSnapshot = {}-- questID -> { rank, kind, title, distance, section }
+local prevTop          -- { questID, kind, title, distance, world, memberIDs }
+local lastSnapshot = {}-- questID -> { rank, kind, title, distance, world, section }
 local lastSkipped = {} -- questID -> true
+local recentTurnIns = {}
 local lastTravelShown  -- key of last travel step seen at steps[1]
 local firstCompute = true
+
+function Tu.IsExplicitReason(reason)
+  return reason ~= nil and EXPLICIT_REASONS[reason] == true
+end
+
+local function worldDist(a, b)
+  if not a or not b or a.continent ~= b.continent then return nil end
+  return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+end
+
+local function resolveQuestTitle(questID, title, entry)
+  if title and title ~= "" then return title end
+  if entry and entry.title and entry.title ~= "" and entry.title ~= "?" then return entry.title end
+  if C_QuestLog and C_QuestLog.GetTitleForQuestID then
+    local ok, t = pcall(C_QuestLog.GetTitleForQuestID, questID)
+    if ok and t and t ~= "" then return t end
+  end
+  if Luna.Questie and Luna.Questie.QuestTitle then
+    local t = Luna.Questie.QuestTitle(questID)
+    if t and t ~= "" then return t end
+  end
+  for _, q in ipairs((Luna.state.quests and Luna.state.quests.list) or {}) do
+    if q.questID == questID and q.title and q.title ~= "" then return q.title end
+  end
+  return "Quest " .. tostring(questID)
+end
+
+local function isImmediateFollowUp(questID)
+  local now = GetTime and GetTime() or 0
+  local keep = {}
+  for _, r in ipairs(recentTurnIns) do
+    if now - r.time <= 20 then keep[#keep + 1] = r end
+  end
+  recentTurnIns = keep
+  for _, r in ipairs(recentTurnIns) do
+    if Luna.Questie and Luna.Questie.IsFollowUp and Luna.Questie.IsFollowUp(r.questID, questID) then
+      return true
+    end
+    if Luna.DataStore and Luna.DataStore.NextInChain and Luna.DataStore.NextInChain(r.questID) == questID then
+      return true
+    end
+  end
+  return false
+end
 
 local function store()
   Luna.db.tuning = Luna.db.tuning or {}
@@ -100,11 +146,32 @@ function Tu.OnStepsComputed(steps, reason)
   if not firstCompute and prevTop and prevTop.questID and curQid
      and (curQid ~= prevTop.questID or curTop.kind ~= prevTop.kind)
      and not EXPLICIT_REASONS[reason or ""] and not lastSkipped[prevTop.questID] then
+    local sameGroup = false
+    if prevTop.memberIDs then
+      for _, m in ipairs(curTop.members or { curTop }) do
+        local mqid = m.quest and m.quest.questID
+        if mqid and prevTop.memberIDs[mqid] and curTop.kind == prevTop.kind then
+          sameGroup = true
+          break
+        end
+      end
+    end
+    local newTurnIn = curTop.kind == "turnin" and not (lastSnapshot[curQid] and lastSnapshot[curQid].kind == "turnin")
+    local spotDist = worldDist(prevTop.world, curTop.world)
+    local sameSpot = spotDist ~= nil and spotDist <= 30
+
     local stillPresent = false
-    for _, st in ipairs(steps) do
-      if st.quest and st.quest.questID == prevTop.questID and st.kind == prevTop.kind and not st.section then
-        stillPresent = true
-        break
+    if not sameGroup and not newTurnIn and not sameSpot then
+      for _, st in ipairs(steps) do
+        if not st.section and st.kind == prevTop.kind then
+          for _, m in ipairs(st.members or { st }) do
+            if m.quest and m.quest.questID == prevTop.questID then
+              stillPresent = true
+              break
+            end
+          end
+          if stillPresent then break end
+        end
       end
     end
     if stillPresent then
@@ -124,15 +191,18 @@ function Tu.OnStepsComputed(steps, reason)
   for _, st in ipairs(steps) do
     if st.kind ~= "travel" and st.kind ~= "train" then
       rank = rank + 1
-      local qid = st.quest and st.quest.questID
-      if qid and not snap[qid] then
-        snap[qid] = {
-          rank = rank,
-          kind = st.kind,
-          title = (st.quest and st.quest.title) or "?",
-          distance = st.distance,
-          section = st.section,
-        }
+      for _, m in ipairs(st.members or { st }) do
+        local qid = m.quest and m.quest.questID
+        if qid and not snap[qid] then
+          snap[qid] = {
+            rank = rank,
+            kind = st.kind,
+            title = (m.quest and m.quest.title) or (st.quest and st.quest.title) or "?",
+            distance = st.distance,
+            world = st.world,
+            section = st.section,
+          }
+        end
       end
     end
   end
@@ -145,11 +215,18 @@ function Tu.OnStepsComputed(steps, reason)
   lastSkipped = sk
 
   if curTop and curTop.quest then
+    local memberIDs = {}
+    for _, m in ipairs(curTop.members or { curTop }) do
+      local mqid = m.quest and m.quest.questID
+      if mqid then memberIDs[mqid] = true end
+    end
     prevTop = {
       questID = curTop.quest.questID,
       kind = curTop.kind,
       title = curTop.quest.title,
       distance = curTop.distance,
+      world = curTop.world,
+      memberIDs = memberIDs,
     }
   else
     prevTop = nil
@@ -159,20 +236,34 @@ end
 --- Records whether a quest accept/completion/turn-in followed #1 or diverged.
 function Tu.OnQuestEvent(action, questID, title)
   if not Luna.db or not questID then return end
+  if action == "turnedIn" then
+    recentTurnIns[#recentTurnIns + 1] = { questID = questID, time = (GetTime and GetTime() or 0) }
+    while #recentTurnIns > 10 do table.remove(recentTurnIns, 1) end
+  end
+  if not prevTop then return end
   local _, s = store()
   local entry = lastSnapshot[questID]
-  local topTitle = (prevTop and prevTop.title) or "none"
-  local topDist = (prevTop and prevTop.distance and ("%d yd"):format(prevTop.distance)) or "?"
-  local qTitle = title or (entry and entry.title) or ("Quest " .. tostring(questID))
+  local topTitle = prevTop.title or "none"
+  local topDist = (prevTop.distance and ("%d yd"):format(prevTop.distance)) or "?"
+  local qTitle = resolveQuestTitle(questID, title, entry)
 
-  if entry and entry.rank == 1 and not entry.section then
-    s.followed = s.followed + 1
-  elseif entry and not entry.section then
-    s.outOfOrder = s.outOfOrder + 1
-    local dStr = entry.distance and ("%d yd"):format(entry.distance) or "?"
-    logEvent("override", ("%s #%d '%s' instead of #1 '%s' (%s vs %s)"):format(
-      action, entry.rank, qTitle, topTitle, dStr, topDist))
+  if entry and not entry.section then
+    local spotDist = worldDist(entry.world, prevTop.world)
+    local sameSpotHub = (action == "turnedIn" or action == "accepted")
+      and (prevTop.kind == "turnin" or prevTop.kind == "pickup")
+      and spotDist ~= nil and spotDist <= 30
+    if entry.rank == 1 or sameSpotHub then
+      s.followed = s.followed + 1
+    else
+      s.outOfOrder = s.outOfOrder + 1
+      local dStr = entry.distance and ("%d yd"):format(entry.distance) or "?"
+      logEvent("override", ("%s #%d '%s' instead of #1 '%s' (%s vs %s)"):format(
+        action, entry.rank, qTitle, topTitle, dStr, topDist))
+    end
   else
+    if action == "accepted" and not entry and isImmediateFollowUp(questID) then
+      return
+    end
     s.offRoute = s.offRoute + 1
     local was = (entry and entry.section) or (lastSkipped[questID] and "skipped") or "unlisted"
     logEvent("offRoute", ("%s '%s' (was %s) while #1 was '%s'"):format(
@@ -282,7 +373,7 @@ end
 --- Resets stored tuning statistics and event history.
 function Tu.Clear()
   if Luna.db then Luna.db.tuning = nil end
-  prevTop, lastSnapshot, lastSkipped, lastTravelShown = nil, {}, {}, nil
+  prevTop, lastSnapshot, lastSkipped, recentTurnIns, lastTravelShown = nil, {}, {}, {}, nil
   firstCompute = true
   Luna.Print("Tuning data cleared.")
 end

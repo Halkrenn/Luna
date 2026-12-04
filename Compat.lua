@@ -181,6 +181,78 @@ function API.GetBagSpace()
   return free, total
 end
 
+-- Scans bags (0..4) for items that start an unaccepted, uncompleted quest
+-- ("This Item Begins a Quest", e.g. Illegible Recipe).
+function API.GetBagQuestStarters()
+  local getNum = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getQuest = (C_Container and C_Container.GetContainerItemQuestInfo) or GetContainerItemQuestInfo
+  local getInfo = C_Container and C_Container.GetContainerItemInfo
+  if not (getNum and getQuest) then return {} end
+
+  local found, seen = {}, {}
+  for bag = 0, 4 do
+    local okN, slots = pcall(getNum, bag)
+    slots = okN and API.Clean(slots) or 0
+    for slot = 1, slots do
+      local qid, isActive
+      if C_Container and C_Container.GetContainerItemQuestInfo then
+        local okQ, qi = pcall(getQuest, bag, slot)
+        if okQ and type(qi) == "table" then
+          qid = API.Clean(qi.questID)
+          isActive = API.Clean(qi.isActive)
+        end
+      else
+        local okQ, _, id, active = pcall(getQuest, bag, slot)
+        if okQ then
+          qid = API.Clean(id)
+          isActive = API.Clean(active)
+        end
+      end
+      if type(qid) == "number" and qid > 0 and not isActive and not seen[qid] then
+        local skip = false
+        if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+          local okC, done = pcall(C_QuestLog.IsQuestFlaggedCompleted, qid)
+          if okC and API.Clean(done) then skip = true end
+        elseif IsQuestFlaggedCompleted then
+          local okC, done = pcall(IsQuestFlaggedCompleted, qid)
+          if okC and API.Clean(done) then skip = true end
+        end
+        if not skip and C_QuestLog and C_QuestLog.IsOnQuest then
+          local okO, onQ = pcall(C_QuestLog.IsOnQuest, qid)
+          if okO and API.Clean(onQ) then skip = true end
+        end
+        if not skip then
+          seen[qid] = true
+          local itemID, itemName
+          if getInfo then
+            local okI, info = pcall(getInfo, bag, slot)
+            if okI and type(info) == "table" then
+              itemID = API.Clean(info.itemID)
+              itemName = API.Clean(info.itemName)
+            end
+          elseif GetContainerItemID then
+            local okI, id = pcall(GetContainerItemID, bag, slot)
+            itemID = okI and API.Clean(id) or nil
+          end
+          if (not itemName or itemName == "") and itemID then
+            if C_Item and C_Item.GetItemNameByID then
+              local okM, n = pcall(C_Item.GetItemNameByID, itemID)
+              itemName = okM and API.Clean(n) or nil
+            elseif GetItemInfo then
+              local okM, n = pcall(GetItemInfo, itemID)
+              itemName = okM and API.Clean(n) or nil
+            end
+          end
+          found[#found + 1] = {
+            questID = qid, itemID = itemID, itemName = itemName, bag = bag, slot = slot,
+          }
+        end
+      end
+    end
+  end
+  return found
+end
+
 -- Unspent talent points, or nil if this client doesn't tell us.
 function API.GetUnspentTalentPoints()
   if UnitCharacterPoints then

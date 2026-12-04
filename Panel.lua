@@ -1137,7 +1137,7 @@ function P.Update()
   frame.arrow:SetText(Luna.Nav.following and "Stop" or "Arrow")
   frame.arrow:SetAccent(Luna.Nav.following)
   frame.arrow:SetEnabled(step ~= nil)
-  frame.skip:SetEnabled(step ~= nil and (step.quest.questID ~= nil or step.kind == "travel" or step.kind == "train"))
+  frame.skip:SetEnabled(step ~= nil and (step.quest.questID ~= nil or step.kind == "travel" or step.kind == "train" or step.kind == "use_item"))
   frame.back:SetEnabled(Luna.Steps.CanGoBack())
   frame.style:SetText(STYLE_LABEL[Luna.db.questStyle] or "Balanced")
   -- Anything other than Normal shows in orange so it's easy to spot.

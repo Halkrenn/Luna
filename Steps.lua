@@ -71,13 +71,15 @@ S.ZONE_CHANGE_YARDS = 320 -- a stop in another zone counts as this much extra wa
 S.OPT_MAX_STOPS = 90     -- skip the clean-up pass on huge routes (keeps it fast)
 S.OPT_PASSES = 4
 S.NEARBY_YARDS = 120     -- stops this close to you (hop by hop) are done first
+S.NEARBY_PICKUP_YARDS = 80    -- pickups right next to you still beat a sticky step elsewhere
+S.HERE_OBJECTIVE_YARDS = 45   -- objectives you are standing right on top of still happen before leaving
 S.BACKLOG_DETOUR = 600   -- travelling: a turn-in elsewhere joins the route if it's at most this much extra walk
 S.MAX_TURNIN_RUN_YARDS = 2000 -- lone turn-in farther than this waits unless 2+ turn-ins share the zone or log is full
 S.CLASS_PULL_YARDS = 1500     -- pull in-log class quests onto the route only within this range (or current/focus zone)
 S.XP_LOSS_GAP = 5        -- a quest this many levels below you loses XP each level: hand it in soon
 S.LOG_SPARE = 5          -- log within this many of full = turn-in run now
 S.BONUS_CLASS = 80       -- in-log class quests (totems, forms, pets...): high priority even when green/far
-S.STICKY_STEP_BONUS = 60 -- hysteresis (~480 yd) so the active step doesn't flip-flop while walking
+S.STICKY_STEP_BONUS = 40 -- hysteresis (~320 yd) so the active step doesn't flip-flop while walking
 
 ---------------------------------------------------------------------------
 -- Skip / Back buttons. Skipping hides a quest from the route for this
@@ -91,6 +93,17 @@ local function stepKey(s)
     return tostring(s.kind) .. ":" .. tostring(s.quest.questID)
   end
   return nil
+end
+
+local function matchesStepKey(s, key)
+  if not key or not s then return false end
+  if stepKey(s) == key then return true end
+  if s.members then
+    for _, m in ipairs(s.members) do
+      if stepKey(m) == key then return true end
+    end
+  end
+  return false
 end
 
 function S.ClearSticky() lastStepKey = nil end
@@ -329,6 +342,10 @@ function S.UnignoreQuest(questID)
   Luna.RequestRefresh("unignore")
 end
 
+local function prioClassQuests()
+  return not (Luna.db and Luna.db.prioritizeClassQuests == false)
+end
+
 local function skipReason(q, style, grouped)
   if q.questID and Luna.Questie.IgnoreList()[q.questID] then return "you skipped it (/luna skip clear to undo)" end
   if q.questID and sessionSkip[q.questID] then return "skipped for now (Back button to undo)" end
@@ -350,10 +367,6 @@ local function skipReason(q, style, grouped)
   if color == "red" then
     return q.color == "red" and "red - 5+ levels above you" or "too hard for Relaxed difficulty"
   end
-local function prioClassQuests()
-  return not (Luna.db and Luna.db.prioritizeClassQuests == false)
-end
-
   if prioClassQuests() and isClassQuest(q) then return nil end -- class abilities: never skipped in any mode
   if isDungeonChain(q) then return nil end -- leads to a relevant dungeon quest
   if color == "grey" and style ~= "Every Quest" then return "grey - skipped (switch to Slow to include)" end
@@ -499,15 +512,33 @@ end
 local function nearbyFirst(route, start)
   local inRoute, moved, front = {}, {}, {}
   for _, s in ipairs(route) do inRoute[s] = true end
-  local keepFirst = route[1] and (route[1].isClassPriority or route[1].isSticky)
+  local keepClass = route[1] and route[1].isClassPriority
+  local keepSticky = route[1] and route[1].isSticky
+  local topDist = route[1] and legYards(start, route[1]) or 1e9
   local cur = start
   while true do
     local best, bestD
     for _, s in ipairs(route) do
-      if not moved[s] and (not s.after or moved[s.after] or not inRoute[s.after])
-         and (not keepFirst or s.isClassPriority or s.kind == "turnin") then
-        local d = legYards(cur, s)
-        if d <= S.NEARBY_YARDS and (not bestD or d < bestD) then best, bestD = s, d end
+      if not moved[s] and (not s.after or moved[s.after] or not inRoute[s.after]) then
+        local maxD = S.NEARBY_YARDS
+        local allowed = true
+        if keepClass then
+          allowed = s.isClassPriority or s.kind == "turnin"
+        elseif keepSticky then
+          if s.isClassPriority or s.kind == "turnin" or s == route[1] then
+            allowed = true
+          elseif s.kind == "pickup" then
+            maxD = (#front == 0) and S.NEARBY_PICKUP_YARDS or S.NEARBY_YARDS
+          elseif s.kind == "objective" and #front == 0 and topDist > S.NEARBY_YARDS then
+            maxD = S.HERE_OBJECTIVE_YARDS
+          else
+            allowed = false
+          end
+        end
+        if allowed then
+          local d = legYards(cur, s)
+          if d <= maxD and (not bestD or d < bestD) then best, bestD = s, d end
+        end
       end
     end
     if not best then break end
@@ -1112,7 +1143,7 @@ function S.Compute()
   -- 3) Plan the route (keep the previous active step sticky unless clearly beaten)
   if lastStepKey then
     for _, s in ipairs(stops) do
-      if not s.after and stepKey(s) == lastStepKey then
+      if not s.after and matchesStepKey(s, lastStepKey) then
         s.bonus = s.bonus + S.STICKY_STEP_BONUS
         s.isSticky = true
         break
@@ -1167,6 +1198,38 @@ function S.Compute()
     local ok, train = Luna.SafeCall("trainer", Luna.Prep.TrainStep)
     if ok and train then table.insert(steps, 1, train) end
   end
+  -- 7) Quest-starter items waiting in your bags ("This Item Begins a Quest").
+  if Luna.API and Luna.API.GetBagQuestStarters then
+    local okB, bagStarters = pcall(Luna.API.GetBagQuestStarters)
+    if okB and type(bagStarters) == "table" and #bagStarters > 0 then
+      local inLog = {}
+      for _, q in ipairs(qs.list or {}) do if q.questID then inLog[q.questID] = true end end
+      local added = 0
+      for _, st in ipairs(bagStarters) do
+        if not inLog[st.questID]
+           and not sessionSkip[st.questID]
+           and not (Luna.Questie and Luna.Questie.IsBlocked and Luna.Questie.IsBlocked(st.questID)) then
+          local qTitle = Luna.Questie and Luna.Questie.QuestTitle and Luna.Questie.QuestTitle(st.questID)
+          local display = st.itemName or qTitle or ("Quest #" .. st.questID)
+          local note = "Right-click in your bags to accept"
+          if qTitle and st.itemName and qTitle ~= st.itemName then
+            note = note .. " (" .. qTitle .. ")"
+          end
+          table.insert(steps, 1, {
+            kind = "use_item",
+            quest = { title = qTitle or display, questID = st.questID, zone = (c.loc and c.loc.zone) or "" },
+            itemID = st.itemID,
+            itemName = st.itemName,
+            text = "|cff40ff40Start quest:|r " .. display,
+            note = note,
+            inRoute = true,
+          })
+          added = added + 1
+          if added >= 2 then break end
+        end
+      end
+    end
+  end
 
   Luna.state.steps, Luna.state.skipped = steps, skipped
 end
@@ -1174,6 +1237,7 @@ end
 -- Distance as short text: "312 yd", "other continent", "Inside Shadowfang Keep", "no location data".
 function S.DistanceText(s)
   if not s then return "--" end
+  if s.kind == "use_item" then return "In your bags" end
   if s.sameContinent == false then return "other continent" end
   if s.distance then return ("%d yd"):format(s.distance) end
   if IsInInstance then
@@ -1212,7 +1276,7 @@ function S.ProgressLines(step, maxLines)
   if not step then return {} end
   local cap = maxLines or 4
 
-  if step.kind == "travel" or step.kind == "train" then
+  if step.kind == "travel" or step.kind == "train" or step.kind == "use_item" then
     if type(step.note) == "string" and step.note ~= "" then
       return { "|cff99ccff" .. step.note .. "|r" }
     end
@@ -1304,6 +1368,13 @@ function S.ProgressLines(step, maxLines)
         end
         out[#out + 1] = line
       end
+    end
+  end
+
+  if #out < cap and Luna.Questie and Luna.Questie.BonusDropHints then
+    for _, line in ipairs(Luna.Questie.BonusDropHints(step) or {}) do
+      out[#out + 1] = line
+      if #out >= cap then return out end
     end
   end
 

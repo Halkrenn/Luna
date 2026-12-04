@@ -30,6 +30,7 @@ B.ready = false
 B.available = {}        -- result of the pickup scan (normal quests)
 B.dungeonAvailable = {} -- dungeon quests you could pick up (for Phase 3 dungeon suggestions)
 B.zoneBuyQuests = {}    -- [zoneLower] = { { questID, level, title, zone, isChain } } for item-buy & chain quests
+B.itemDropQuests = {}   -- quests begun by focused mob/object item drops (startedBy[3])
 
 ---------------------------------------------------------------------------
 -- Startup
@@ -1017,6 +1018,62 @@ function B.LocateStarter(questID)
   return target(cached("start", questID, starterPoints), "quest giver")
 end
 
+function B.QuestTitle(questID)
+  if not B.ready or not questID then return nil end
+  return firstName(QuestDB, questID)
+end
+
+local BONUS_DROP_YARDS = 260
+local function isQuestCompletedNow(qid)
+  if not qid then return false end
+  if C_QuestLog and C_QuestLog.IsQuestFlaggedCompleted then
+    local ok, v = pcall(C_QuestLog.IsQuestFlaggedCompleted, qid)
+    if ok and API.Clean(v) then return true end
+  elseif IsQuestFlaggedCompleted then
+    local ok, v = pcall(IsQuestFlaggedCompleted, qid)
+    if ok and API.Clean(v) then return true end
+  end
+  return false
+end
+
+-- Returns up to 2 hint lines when nearby mobs/objects at step.target drop an
+-- unaccepted quest-starter item.
+function B.BonusDropHints(step)
+  if not B.ready or not step or step.kind ~= "objective" then return {} end
+  local t = step.target
+  if not (t and t.mapID and t.x and t.y) or #(B.itemDropQuests or {}) == 0 then return {} end
+  local size = yardsAcross(t.mapID)
+  if not size then return {} end
+
+  local inLog = {}
+  for _, q in ipairs((Luna.state.quests and Luna.state.quests.list) or {}) do
+    if q.questID then inLog[q.questID] = true end
+  end
+
+  local out, maxSq = {}, BONUS_DROP_YARDS * BONUS_DROP_YARDS
+  for _, d in ipairs(B.itemDropQuests) do
+    if not inLog[d.questID]
+       and not isQuestCompletedNow(d.questID)
+       and not B.IsBlocked(d.questID)
+       and not (Luna.Steps and Luna.Steps.IsSessionSkipped and Luna.Steps.IsSessionSkipped(d.questID))
+       and (not d.itemID or API.GetItemCount(d.itemID) == 0) then
+      local near = false
+      for _, p in ipairs(d.points or {}) do
+        if p.mapID == t.mapID then
+          local dx, dy = (p.x - t.x) * size.w, (p.y - t.y) * size.h
+          if dx * dx + dy * dy <= maxSq then near = true; break end
+        end
+      end
+      if near then
+        out[#out + 1] = ("|cffffd100Bonus drop:|r %s starts %s (%s)"):format(
+          d.itemName or "Quest item", d.title or "?", d.dropperName or "nearby mobs")
+        if #out >= 2 then break end
+      end
+    end
+  end
+  return out
+end
+
 -- Concise quest objective hints (drop source, boss/elite tag, finisher, starter, summary).
 local questDetailsCache = {}
 
@@ -1230,6 +1287,30 @@ end
 function B.IsQuestCompleted(questID)
   if not questID then return false end
   return isCompleted(questID)
+end
+
+function B.QuestTitle(questID)
+  if not B.ready or not questID then return nil end
+  return firstName(QuestDB, questID)
+end
+
+function B.IsFollowUp(prevQuestID, questID)
+  if not B.ready or not prevQuestID or not questID then return false end
+  local okN, nq = pcall(QuestDB.nextQuestInChain, prevQuestID)
+  if okN and nq == questID then return true end
+  local okP, ps = pcall(QuestDB.preQuestSingle, questID)
+  if okP and type(ps) == "table" then
+    for _, pid in ipairs(ps) do
+      if pid == prevQuestID then return true end
+    end
+  end
+  local okG, pg = pcall(QuestDB.preQuestGroup, questID)
+  if okG and type(pg) == "table" then
+    for _, pid in ipairs(pg) do
+      if pid == prevQuestID then return true end
+    end
+  end
+  return false
 end
 
 -- Returns nextQuestID, title for a quest you just finished (if eligible for you).
@@ -1708,7 +1789,7 @@ function B.Scan()
   end
 
   B.scanning = true
-  local results, dungeonResults, zoneBuyResults, i = {}, {}, {}, 1
+  local results, dungeonResults, zoneBuyResults, dropResults, i = {}, {}, {}, {}, 1
 
   local function knowsSpell(spellID)
     if IsPlayerSpell then
@@ -1823,7 +1904,40 @@ function B.Scan()
     local single = Q("preQuestSingle", id)
     local prereqsOk = allCompleted(Q("preQuestGroup", id)) and (not single or #single == 0 or anyCompleted(single))
     local entry = cached("start", id, starterPoints)
-    if not entry then return end -- no friendly quest giver we can locate
+    if not entry then
+      -- No NPC/object giver: check if dropped by focused mobs/objects (startedBy[3]).
+      if not tooHighForPickup and prereqsOk and not (zs and B.dungeonAreas[zs]) then
+        local sb = Q("startedBy", id)
+        local itemId = type(sb) == "table" and type(sb[3]) == "table" and sb[3][1]
+        if type(itemId) == "number" and itemId > 0 then
+          local okN, npcs = pcall(ItemDB.npcDrops, itemId)
+          local okO, objs = pcall(ItemDB.objectDrops, itemId)
+          npcs = okN and type(npcs) == "table" and npcs or {}
+          objs = okO and type(objs) == "table" and objs or {}
+          if #npcs <= 25 and (#npcs > 0 or #objs > 0) then
+            local pts, dropperName = {}, nil
+            for k = 1, math.min(#npcs, 12) do
+              addNpc(pts, npcs[k], false, false)
+              dropperName = dropperName or firstName(NpcDB, npcs[k])
+              if #pts >= 25 then break end
+            end
+            for k = 1, math.min(#objs, 8) do
+              if #pts >= 25 then break end
+              addObject(pts, objs[k], false)
+              dropperName = dropperName or firstName(ObjectDB, objs[k])
+            end
+            if #pts > 0 then
+              dropResults[#dropResults + 1] = {
+                questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
+                zone = pickupZoneName(zs, pts), itemID = itemId,
+                itemName = firstName(ItemDB, itemId), dropperName = dropperName, points = pts,
+              }
+            end
+          end
+        end
+      end
+      return
+    end -- no friendly quest giver we can locate
     if giversMissing(entry.ids) then return end -- you found the giver wasn't there
     if hasUnobtainablePickupItem(id) then return end -- reward-only/secret prerequisite item
     local zName = pickupZoneName(zs, entry.points)
@@ -1879,6 +1993,7 @@ function B.Scan()
       B.available = results
       B.dungeonAvailable = dungeonResults
       B.zoneBuyQuests = zoneBuyResults
+      B.itemDropQuests = dropResults
       Luna.Debug("pickup scan done:", #results, "quests available,", #dungeonResults, "dungeon quests")
       Luna.RequestRefresh("pickup scan")
       C_Timer.After(1, function() Luna.SafeCall("mob levels", B.BuildMobMap) end) -- once per session
@@ -1914,6 +2029,7 @@ function B.Rebuild()
   wipe(B.dungeonChains)
   wipe(forwardChainCache)
   wipe(B.zoneBuyQuests)
+  wipe(B.itemDropQuests)
   B.dungeonChainsReady = false
   spawnTotal = 0
   B.mobMapState = "not built"

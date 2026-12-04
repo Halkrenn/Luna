@@ -11,7 +11,7 @@
 local ADDON_NAME, Luna = ...
 _G.Luna = Luna -- also reachable in-game with /dump Luna.state (handy for debugging)
 
-Luna.VERSION = "0.9.8-beta"
+Luna.VERSION = "0.9.9-beta"
 Luna.REPO_URL = "https://github.com/Halkrenn/Luna"
 Luna.ISSUES_URL = "https://github.com/Halkrenn/Luna/issues/new"
 
@@ -147,7 +147,12 @@ end
 function Luna.RequestRefresh(reason)
   if Luna.inCombat then return end -- paused in combat; we refresh when combat ends
   Luna.Debug("refresh requested by", reason)
-  refreshReason = reason or refreshReason
+  if reason then
+    local keepPrev = refreshReason and Luna.Tuning and Luna.Tuning.IsExplicitReason
+      and Luna.Tuning.IsExplicitReason(refreshReason)
+      and not Luna.Tuning.IsExplicitReason(reason)
+    if not keepPrev then refreshReason = reason end
+  end
   if refreshPending then return end
   refreshPending = true
   C_Timer.After(0.75, function()
