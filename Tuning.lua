@@ -161,7 +161,7 @@ function Tu.OnStepsComputed(steps, reason)
     local sameSpot = spotDist ~= nil and spotDist <= 30
 
     local stillPresent = false
-    if not sameGroup and not newTurnIn and not sameSpot then
+    if not sameGroup and not newTurnIn and not sameSpot and curTop.kind ~= "use_item" then
       for _, st in ipairs(steps) do
         if not st.section and st.kind == prevTop.kind then
           for _, m in ipairs(st.members or { st }) do

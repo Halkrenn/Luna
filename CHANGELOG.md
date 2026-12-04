@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.10-beta
+- Objective routing now scores multi-camp quests by mob spawn density and open-objective overlap (with per-objective spawn caps) so Luna sends you straight to the densest, highest-overlap camp first.
+- Prevented newly looted in-bag quest starter prompts from logging false route flips in `/luna tuning`, and cleaned up a duplicate `QuestTitle` helper in `QuestieBridge.lua`.
+
 ## 0.9.9-beta
 - Scans your bags for dropped quest-starter items (`This Item Begins a Quest`) and surfaces **`Start quest: <Item>`** (`Right-click in your bags to accept`) right at the top of your route.
 - Annotates active objective steps with **`Bonus drop:`** hints when mobs or objects at your current quest camp drop a quest-starter item.

@@ -25,7 +25,8 @@ Luna.Questie = B
 
 B.FOLDER = "QuestieDB"
 B.CONTRACT = 4          -- QuestieDB API version Luna was written against
-B.MAX_POINTS = 150      -- cap on spawn points looked at per quest (keeps it fast)
+B.MAX_POINTS = 360      -- cap on spawn points looked at per quest (keeps it fast)
+local OBJ_MAX_POINTS = 120 -- per-objective cap so later objectives aren't starved by a noisy first one
 B.ready = false
 B.available = {}        -- result of the pickup scan (normal quests)
 B.dungeonAvailable = {} -- dungeon quests you could pick up (for Phase 3 dungeon suggestions)
@@ -218,8 +219,9 @@ end
 -- Adds every usable spawn of a spawn list to `points` as {mapID, x, y} (0..1).
 -- npc (optional) = which mob stands at these points (to look up its level).
 -- allowDungeon = when true, maps inside-instance spawns to their dungeon entrance.
-local function addSpawns(points, spawns, npc, allowDungeon)
+local function addSpawns(points, spawns, npc, allowDungeon, maxPoints)
   if type(spawns) ~= "table" then return end
+  local cap = maxPoints or B.MAX_POINTS
   for areaId, coords in pairs(spawns) do
     if allowDungeon and B.dungeonEntrances[areaId] then
       addDungeonEntrance(points, areaId, npc)
@@ -228,7 +230,7 @@ local function addSpawns(points, spawns, npc, allowDungeon)
       local addedWorld = false
       if mapID and type(coords) == "table" then
         for _, c in ipairs(coords) do
-          if #points >= B.MAX_POINTS then return end
+          if #points >= cap then return end
           local x, y = c[1], c[2]
           if x and y and x >= 0 and y >= 0 then -- -1,-1 means "inside an instance"
             points[#points + 1] = { mapID = mapID, x = x / 100, y = y / 100, npc = npc }
@@ -244,20 +246,20 @@ local function addSpawns(points, spawns, npc, allowDungeon)
 end
 
 -- withLevel = also remember which mob is on each point (quest objectives).
-local function addNpc(points, npcId, withLevel, allowDungeon)
+local function addNpc(points, npcId, withLevel, allowDungeon, maxPoints)
   local before = #points
   local ok, spawns = pcall(NpcDB.spawns, npcId)
-  if ok then addSpawns(points, spawns, withLevel and npcId or nil, allowDungeon) end
+  if ok then addSpawns(points, spawns, withLevel and npcId or nil, allowDungeon, maxPoints) end
   if allowDungeon and #points == before and NpcDB.zoneID then
     local okZ, zid = pcall(NpcDB.zoneID, npcId)
     if okZ and zid then addDungeonEntrance(points, zid, withLevel and npcId or nil) end
   end
 end
 
-local function addObject(points, objId, allowDungeon)
+local function addObject(points, objId, allowDungeon, maxPoints)
   local before = #points
   local ok, spawns = pcall(ObjectDB.spawns, objId)
-  if ok then addSpawns(points, spawns, nil, allowDungeon) end
+  if ok then addSpawns(points, spawns, nil, allowDungeon, maxPoints) end
   if allowDungeon and #points == before and ObjectDB.zoneID then
     local okZ, zid = pcall(ObjectDB.zoneID, objId)
     if okZ and zid then addDungeonEntrance(points, zid, nil) end
@@ -383,7 +385,7 @@ local function objectivePoints(id, state)
   local top = Luna.Ranking and Luna.Ranking.TopZone and Luna.Ranking.TopZone()
   local topMap = top and Luna.Locate and Luna.Locate.MapIDForZone and Luna.Locate.MapIDForZone(top.name)
 
-  local function addItemSources(outPts, itemID, textHint)
+  local function addItemSources(outPts, itemID, textHint, maxPoints)
     local name = firstName(ItemDB, itemID)
     local handledVendor = false
     local okCls, cls = pcall(ItemDB.class, itemID)
@@ -464,7 +466,7 @@ local function objectivePoints(id, state)
         end
         local chosen = #inQuest > 0 and inQuest or (#inNear > 0 and inNear or fallback)
         for _, did in ipairs(chosen) do
-          if withLvl then addFn(outPts, did, true, true) else addFn(outPts, did, true) end
+          if withLvl then addFn(outPts, did, true, true, maxPoints) else addFn(outPts, did, true, maxPoints) end
         end
       end
       local okN, npcs = pcall(ItemDB.npcDrops, itemID)
@@ -487,7 +489,7 @@ local function objectivePoints(id, state)
       for _, reqId in ipairs(reqItems) do
         if type(reqId) == "number" and reqId > 0 and reqId ~= srcId and API.GetItemCount(reqId) == 0 then
           local reqPts = {}
-          local reqLbl = addItemSources(reqPts, reqId, firstName(ItemDB, reqId))
+          local reqLbl = addItemSources(reqPts, reqId, firstName(ItemDB, reqId), OBJ_MAX_POINTS)
           if #reqPts > 0 then
             return reqPts, "Need: " .. (reqLbl or ("Item " .. reqId))
           end
@@ -496,11 +498,23 @@ local function objectivePoints(id, state)
     end
   end
 
+  local objIdx = 0
+  local function addObjective(fn)
+    objIdx = objIdx + 1
+    local before = #points
+    local cap = math.min(B.MAX_POINTS, before + OBJ_MAX_POINTS)
+    fn(cap)
+    for k = before + 1, #points do
+      points[k].obj = objIdx
+    end
+  end
+
   if typeOpen(state, "monster", "event") then
     for _, o in ipairs(ob[1] or {}) do
       local name = firstName(NpcDB, o[1])
       if not isFinished(state, o[2], name) then
-        addNpc(points, o[1], true, true); label = label or o[2] or name
+        addObjective(function(cap) addNpc(points, o[1], true, true, cap) end)
+        label = label or o[2] or name
       end
     end
   end
@@ -508,7 +522,8 @@ local function objectivePoints(id, state)
     for _, o in ipairs(ob[2] or {}) do
       local name = firstName(ObjectDB, o[1])
       if not isFinished(state, o[2], name) then
-        addObject(points, o[1], true); label = label or o[2] or name
+        addObjective(function(cap) addObject(points, o[1], true, cap) end)
+        label = label or o[2] or name
       end
     end
   end
@@ -516,7 +531,8 @@ local function objectivePoints(id, state)
     for _, o in ipairs(ob[3] or {}) do
       local name = firstName(ItemDB, o[1])
       if not isFinished(state, o[2], name) then
-        local lbl = addItemSources(points, o[1], o[2])
+        local lbl
+        addObjective(function(cap) lbl = addItemSources(points, o[1], o[2], cap) end)
         label = label or lbl or name
       end
     end
@@ -525,7 +541,9 @@ local function objectivePoints(id, state)
     for _, o in ipairs(ob[5] or {}) do
       local main = type(o[2]) == "number" and firstName(NpcDB, o[2]) or nil
       if not isFinished(state, o[3], main) then
-        for _, npc in ipairs(o[1] or {}) do addNpc(points, npc, true, true) end
+        addObjective(function(cap)
+          for _, npc in ipairs(o[1] or {}) do addNpc(points, npc, true, true, cap) end
+        end)
         label = label or o[3] or main
       end
     end
@@ -533,7 +551,7 @@ local function objectivePoints(id, state)
   if typeOpen(state, "event") then
     local okT, trig = pcall(QuestDB.triggerEnd, id) -- "explore this area" quests
     if okT and type(trig) == "table" and not isFinished(state, trig[1]) then
-      addSpawns(points, trig[2], nil, true)
+      addObjective(function(cap) addSpawns(points, trig[2], nil, true, cap) end)
       label = label or trig[1]
     end
   end
@@ -542,15 +560,17 @@ local function objectivePoints(id, state)
     if okEo and type(extras) == "table" then
       for _, eo in ipairs(extras) do
         if type(eo) == "table" then
-          if type(eo[1]) == "table" then addSpawns(points, eo[1], nil, true) end
-          if type(eo[5]) == "table" then
-            for _, ref in ipairs(eo[5]) do
-              if type(ref) == "table" then
-                if ref[1] == "monster" and type(ref[2]) == "number" then addNpc(points, ref[2], true, true)
-                elseif ref[1] == "object" and type(ref[2]) == "number" then addObject(points, ref[2], true) end
+          addObjective(function(cap)
+            if type(eo[1]) == "table" then addSpawns(points, eo[1], nil, true, cap) end
+            if type(eo[5]) == "table" then
+              for _, ref in ipairs(eo[5]) do
+                if type(ref) == "table" then
+                  if ref[1] == "monster" and type(ref[2]) == "number" then addNpc(points, ref[2], true, true, cap)
+                  elseif ref[1] == "object" and type(ref[2]) == "number" then addObject(points, ref[2], true, cap) end
+                end
               end
             end
-          end
+          end)
           if type(eo[3]) == "string" and eo[3] ~= "" then label = label or eo[3] end
         end
       end
@@ -764,6 +784,9 @@ end
 local CELL = 2                -- cell size in map percent
 local DANGER_YARDS = 40       -- each "danger point" counts as this many extra yards of walking
 local OWN_LEVEL_YARDS = 120   -- per level the quest's own mob is above you (+1), extra yards
+local DENSITY_RADIUS = 200    -- yards around a spawn used to measure camp density & objective overlap
+local DENSITY_YARDS = 220     -- yard penalty per ln(maxDensity / density) for sparser camps
+local OBJ_COVERAGE_YARDS = 500 -- yard penalty per missing open objective vs best overlapping camp
 local mobGrid = {}            -- [mapID] = { [cell] = { [npcId] = count } }
 local spawnTotal = 0
 B.mobMapState = "not built"
@@ -871,32 +894,142 @@ local function yardsAcross(mapID)
   return s or nil
 end
 
--- Picks the best spot for a quest objective on your current map:
--- cost = walking distance + extra for nearby mobs far above your level
---        + extra if this particular mob type is too strong (quests with several mob types).
+-- Computes local spawn density and open-objective overlap per point (cached on `points`).
+local function ensureClusterStats(points)
+  if not points or points._clustered then return end
+  points._clustered = true
+  local byMap = {}
+  for _, p in ipairs(points) do
+    if p.mapID and p.x and p.y then
+      local list = byMap[p.mapID]
+      if not list then list = {}; byMap[p.mapID] = list end
+      list[#list + 1] = p
+    end
+  end
+  local r2 = DENSITY_RADIUS * DENSITY_RADIUS
+  local clusters = {}
+  for mapID, list in pairs(byMap) do
+    local size = yardsAcross(mapID)
+    local w = (size and size.w > 0) and size.w or 3000
+    local h = (size and size.h > 0) and size.h or 2000
+    local cellW, cellH = DENSITY_RADIUS / w, DENSITY_RADIUS / h
+    local grid = {}
+    for _, p in ipairs(list) do
+      local gx, gy = math.floor(p.x / cellW), math.floor(p.y / cellH)
+      local ck = gx * 10000 + gy
+      local cell = grid[ck]
+      if not cell then cell = {}; grid[ck] = cell end
+      cell[#cell + 1] = p
+    end
+    local cellBest = {}
+    for _, p in ipairs(list) do
+      local gx, gy = math.floor(p.x / cellW), math.floor(p.y / cellH)
+      local seenPos, seenObj = {}, {}
+      local dens, objs = 0, 0
+      for dx = -1, 1 do
+        for dy = -1, 1 do
+          local cell = grid[(gx + dx) * 10000 + (gy + dy)]
+          if cell then
+            for _, q in ipairs(cell) do
+              local ddx = (q.x - p.x) * w
+              local ddy = (q.y - p.y) * h
+              if ddx * ddx + ddy * ddy <= r2 then
+                local posKey = math.floor(q.x * 1000 + 0.5) * 10000 + math.floor(q.y * 1000 + 0.5)
+                if not seenPos[posKey] then
+                  seenPos[posKey] = true
+                  dens = dens + 1
+                end
+                local ok = q.obj or 1
+                if not seenObj[ok] then
+                  seenObj[ok] = true
+                  objs = objs + 1
+                end
+              end
+            end
+          end
+        end
+      end
+      p.density = math.max(1, dens)
+      p.objCount = math.max(1, objs)
+      local ck = gx * 10000 + gy
+      local cur = cellBest[ck]
+      if not cur or p.objCount > cur.objCount or (p.objCount == cur.objCount and p.density > cur.density) then
+        cellBest[ck] = p
+      end
+    end
+    for _, p in pairs(cellBest) do
+      clusters[#clusters + 1] = p
+    end
+  end
+  points._clusters = clusters
+end
+
+-- Picks the best spot for a quest objective:
+-- cost = walking distance + nearby danger + own-level excess + sparse-camp & missing-objective penalties.
 -- Keeps the previous pick unless a new one is clearly better, so the arrow doesn't flip-flop.
--- Falls back to plain "nearest" when you're in another zone or the grid isn't built yet.
 local lastPick = {}
 function B.Safest(points, key)
   if not points or #points == 0 then return nil end
+  ensureClusterStats(points)
   local loc = Luna.state.char.loc or {}
   local size = loc.mapID and loc.x and yardsAcross(loc.mapID)
-  if not (size and mobGrid[loc.mapID]) then return B.Nearest(points) end
   local plan = Luna.PlanLevel()
   local prev = lastPick[key]
-  local best, bestCost, prevCost
-  for _, p in ipairs(points) do
-    if p.mapID == loc.mapID then
-      local dist = math.sqrt(((p.x - loc.x) * size.w) ^ 2 + ((p.y - loc.y) * size.h) ^ 2)
-      local ownLvl = p.npc and levelOf(p.npc)
-      local own = ownLvl and math.max(0, ownLvl - plan - 1) or 0
-      local cost = dist + dangerAt(p.mapID, p.x, p.y, plan) * DANGER_YARDS + own * OWN_LEVEL_YARDS
-      if not bestCost or cost < bestCost then best, bestCost = p, cost end
-      if p == prev then prevCost = cost end
+
+  if size then
+    local maxObj, maxLogDens, hasSameMap = 1, 0, false
+    for _, p in ipairs(points) do
+      if p.mapID == loc.mapID then
+        hasSameMap = true
+        if (p.objCount or 1) > maxObj then maxObj = p.objCount end
+        local ld = math.log(math.max(1, p.density or 1))
+        if ld > maxLogDens then maxLogDens = ld end
+      end
+    end
+    if hasSameMap then
+      local best, bestCost, prevCost
+      for _, p in ipairs(points) do
+        if p.mapID == loc.mapID then
+          local dist = math.sqrt(((p.x - loc.x) * size.w) ^ 2 + ((p.y - loc.y) * size.h) ^ 2)
+          local ownLvl = p.npc and levelOf(p.npc)
+          local own = ownLvl and math.max(0, ownLvl - plan - 1) or 0
+          local missingObj = (maxObj - (p.objCount or 1)) * OBJ_COVERAGE_YARDS
+          local sparse = (maxLogDens - math.log(math.max(1, p.density or 1))) * DENSITY_YARDS
+          local cost = dist + dangerAt(p.mapID, p.x, p.y, plan) * DANGER_YARDS + own * OWN_LEVEL_YARDS + missingObj + sparse
+          if not bestCost or cost < bestCost then best, bestCost = p, cost end
+          if p == prev then prevCost = cost end
+        end
+      end
+      if prevCost and prevCost <= bestCost * 1.25 + 60 then best = prev end
+      lastPick[key] = best
+      return best
     end
   end
-  if not best then return B.Nearest(points) end
-  if prevCost and prevCost <= bestCost * 1.25 + 60 then best = prev end
+
+  local cand = (points._clusters and #points._clusters > 0) and points._clusters or points
+  local nCand = math.min(#cand, 40)
+  local maxObj, maxLogDens = 1, 0
+  for i = 1, nCand do
+    local p = cand[i]
+    if (p.objCount or 1) > maxObj then maxObj = p.objCount end
+    local ld = math.log(math.max(1, p.density or 1))
+    if ld > maxLogDens then maxLogDens = ld end
+  end
+  local pw = Luna.Locate.PlayerWorld()
+  local best, bestCost, prevCost
+  for i = 1, nCand do
+    local p = cand[i]
+    local d = (pw and Luna.Locate.DistanceFrom(pw, p)) or 0
+    local ownLvl = p.npc and levelOf(p.npc)
+    local own = ownLvl and math.max(0, ownLvl - plan - 1) or 0
+    local missingObj = (maxObj - (p.objCount or 1)) * OBJ_COVERAGE_YARDS
+    local sparse = (maxLogDens - math.log(math.max(1, p.density or 1))) * DENSITY_YARDS
+    local cost = d + dangerAt(p.mapID, p.x, p.y, plan) * DANGER_YARDS + own * OWN_LEVEL_YARDS + missingObj + sparse
+    if not bestCost or cost < bestCost then best, bestCost = p, cost end
+    if p == prev then prevCost = cost end
+  end
+  if best and prevCost and prevCost <= bestCost * 1.25 + 60 then best = prev end
+  best = best or B.Nearest(points)
   lastPick[key] = best
   return best
 end
@@ -1287,11 +1420,6 @@ end
 function B.IsQuestCompleted(questID)
   if not questID then return false end
   return isCompleted(questID)
-end
-
-function B.QuestTitle(questID)
-  if not B.ready or not questID then return nil end
-  return firstName(QuestDB, questID)
 end
 
 function B.IsFollowUp(prevQuestID, questID)
