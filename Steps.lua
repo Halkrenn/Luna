@@ -800,6 +800,7 @@ function S.Compute()
          and (allowedZone[(a.zone or ""):lower()] or (prioClass and a.isClass)) then
         local color = Luna.PlanColor(a.level)
         local dChain = a.dungeonChain
+        local isWanted = type(a.title) == "string" and a.title:lower():match("^wanted[:%s]") ~= nil
         local isPriority = (prioClass and a.isClass) or dChain
         -- Prioritized class quests and dungeon chains are included in all pacing modes.
         local wanted = isPriority and color ~= "orange" and color ~= "red"
@@ -811,6 +812,9 @@ function S.Compute()
           else
             wanted = (color == "yellow" or color == "green" or color == "grey")
           end
+        end
+        if not wanted and isWanted and color ~= "red" and (color ~= "grey" or style == "Every Quest") then
+          wanted = true -- always grab Wanted Board quests in town (yellow/green/orange)
         end
         local t = wanted and ((Luna.Questie and Luna.Questie.LocateStarter and Luna.Questie.LocateStarter(a.questID))
           or (Luna.DataStore and Luna.DataStore.LocateStarter and Luna.DataStore.LocateStarter(a.questID))
@@ -827,11 +831,14 @@ function S.Compute()
           t = nil
         end
         local objT
+        local pickupOnly = false
         if t then
-          -- don't pick up quests whose mobs are too strong for you yet
+          -- don't pick up quests whose mobs are too strong for you yet (Wanted: still grab at the board, wait to fight)
           objT = (Luna.Questie and Luna.Questie.LocateQuest and Luna.Questie.LocateQuest({ questID = a.questID }))
             or (Luna.DataStore and Luna.DataStore.LocateQuest and Luna.DataStore.LocateQuest({ questID = a.questID }))
-          if waitReason({ level = a.level }, objT) then t = nil end
+          if waitReason({ level = a.level }, objT) then
+            if isWanted then pickupOnly = true else t = nil end
+          end
         end
         if t then
           seenPickup[a.questID] = true
@@ -839,6 +846,8 @@ function S.Compute()
                               zone = Loc.MapName(t.mapID), isClass = a.isClass, dungeonChain = dChain }, "pickup")
           s.target = t
           s.color = color
+          s.isWanted = isWanted or nil
+          s.pickupOnly = pickupOnly or nil
           s._objT = objT
           if objT and isLocal(objT) then
             local owc, owx, owy = Loc.ToWorld(objT.mapID, objT.x, objT.y)
@@ -903,7 +912,7 @@ function S.Compute()
       end
       local filtered = {}
       for _, p in ipairs(pickups) do
-        if (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup then
+        if (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup or p.isWanted then
           filtered[#filtered + 1] = p
         elseif nearAnyPoint(p.world, baseAnchors, S.SPEED_CLUSTER_YARDS)
             or nearAnyPoint(p._objWorld, baseAnchors, S.SPEED_CLUSTER_YARDS) then
@@ -939,14 +948,14 @@ function S.Compute()
         if st.world then yellowAnchors[#yellowAnchors + 1] = st.world end
       end
       for _, p in ipairs(pickups) do
-        if p.color ~= "green" or (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup then
+        if p.color ~= "green" or (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup or p.isWanted then
           if p.world then yellowAnchors[#yellowAnchors + 1] = p.world end
           if p._objWorld then yellowAnchors[#yellowAnchors + 1] = p._objWorld end
         end
       end
       local filtered = {}
       for _, p in ipairs(pickups) do
-        if p.color ~= "green" or (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup
+        if p.color ~= "green" or (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup or p.isWanted
            or nearAnyPoint(p.world, yellowAnchors, S.NORMAL_GREEN_YARDS)
            or nearAnyPoint(p._objWorld, yellowAnchors, S.NORMAL_GREEN_YARDS) then
           filtered[#filtered + 1] = p
@@ -979,7 +988,7 @@ function S.Compute()
       local p = pickups[k]
       p.inRoute = true
       stops[#stops + 1] = p
-      if not p.isDungeonPickup or grouped then
+      if not p.pickupOnly and (not p.isDungeonPickup or grouped) then
         local q = p.quest
         local objT = p._objT
         if not objT then
@@ -1222,7 +1231,8 @@ function S.ProgressLines(step, maxLines)
 
   if step.kind == "pickup" then
     if details and details.starter then
-      return { "|cff88ccffTalk to:|r " .. details.starter }
+      local verb = details.starterIsObject and "Check:" or "Talk to:"
+      return { "|cff88ccff" .. verb .. "|r " .. details.starter }
     end
     return {}
   end

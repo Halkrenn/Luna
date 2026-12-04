@@ -1053,20 +1053,24 @@ function B.QuestDetails(questID)
     for _, npc in ipairs(tbl[1] or {}) do
       if not onlyFriendly or friendlyNpc(npc) then
         local n = firstName(NpcDB, npc)
-        if n and n ~= "" then return n end
+        if n and n ~= "" then return n, false end
       end
     end
     for _, obj in ipairs(tbl[2] or {}) do
       local n = firstName(ObjectDB, obj)
-      if n and n ~= "" then return n end
+      if n and n ~= "" then return n, true end
     end
     return nil
   end
 
   local okF, fb = pcall(QuestDB.finishedBy, questID)
-  if okF then d.finisher = actorName(fb, true) or actorName(fb, false) end
+  if okF then
+    local fn = actorName(fb, true)
+    if not fn then fn = actorName(fb, false) end
+    d.finisher = fn
+  end
   local okS, sb = pcall(QuestDB.startedBy, questID)
-  if okS then d.starter = actorName(sb, true) end
+  if okS then d.starter, d.starterIsObject = actorName(sb, true) end
 
   local function putHint(map, hint, ...)
     if not hint or hint == "" then return end

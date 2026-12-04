@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8-beta
+- Included **Wanted Board** (`WANTED: ...`) quests as automatic town pickups in all pacing modes (including orange Wanted quests, which are picked up at the board without forcing high-level fights onto your route yet).
+- Changed object-starter hints from `Talk to: Wanted Board` to `Check: Wanted Board`.
+
 ## 0.9.7-beta
 - Updated the **Too hard** zone menu with **For 1 level**, **For 2 levels**, and a **Custom number of levels...** input box so you can set a zone aside for any number of levels and automatically return later.
 - Added a **Prioritize class quests** toggle in **Menu -> Options**, **Settings**, and `/luna class [on|off]` so players focusing purely on XP leveling can turn off aggressive class-quest priority.
