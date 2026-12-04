@@ -562,6 +562,7 @@ local function mainMenu(anchor)
   local opts = {
     { text = "Options", header = true },
     { text = "Settings window...", fn = function() P.ShowSettings() end },
+    { text = "Prioritize class quests: " .. onOff(Luna.db.prioritizeClassQuests ~= false), fn = function() Luna.ToggleClassPriority() end },
     { text = "Auto turn-in: " .. onOff(Luna.db.autoTurnIn), fn = function() Luna.Auto.Toggle("turnin") end },
     { text = "Auto accept: " .. onOff(Luna.db.autoAccept), fn = function() Luna.Auto.Toggle("accept") end },
     { text = "Auto-sell grey junk: " .. onOff(Luna.db.autoSellJunk), fn = function() Luna.Auto.Toggle("junk") end },
@@ -806,6 +807,95 @@ function P.Create()
   local R = Luna.Ranking
   local function level() return Luna.state.char.level or 1 end
 
+  local avoidDlg
+  local function showAvoidLevelsDialog(zoneName)
+    if not avoidDlg then
+      local dlg = CreateFrame("Frame", "LunaAvoidDialog", UIParent)
+      dlg:SetSize(260, 134)
+      dlg:SetPoint("CENTER")
+      dlg:SetFrameStrata("DIALOG")
+      dlg:SetClampedToScreen(true)
+      dlg:SetMovable(true)
+      dlg:EnableMouse(true)
+      dlg:RegisterForDrag("LeftButton")
+      dlg:SetScript("OnDragStart", dlg.StartMoving)
+      dlg:SetScript("OnDragStop", dlg.StopMovingOrSizing)
+      skin(dlg, C.menuBg)
+
+      local bar = dlg:CreateTexture(nil, "BORDER")
+      bar:SetPoint("TOPLEFT", 1, -1); bar:SetPoint("TOPRIGHT", -1, -1); bar:SetHeight(HEADER - 1)
+      bar:SetColorTexture(unpack(C.header))
+      dlg.title = dlg:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+      dlg.title:SetPoint("TOPLEFT", 10, -6)
+
+      local xBtn = flatButton(dlg, "x", 18, 18)
+      xBtn:SetPoint("TOPRIGHT", -4, -3)
+      xBtn:SetScript("OnClick", function() dlg:Hide() end)
+
+      local prompt = dlg:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+      prompt:SetPoint("TOPLEFT", 14, -(HEADER + 10))
+      prompt:SetText("Come back after how many levels?")
+
+      local boxFrame = CreateFrame("Frame", nil, dlg)
+      boxFrame:SetSize(64, 24)
+      boxFrame:SetPoint("TOPLEFT", 14, -(HEADER + 32))
+      skin(boxFrame, { 0.06, 0.05, 0.11, 1 })
+
+      local eb = CreateFrame("EditBox", nil, boxFrame)
+      eb:SetAllPoints()
+      eb:SetNumeric(true)
+      eb:SetMaxLetters(2)
+      eb:SetAutoFocus(false)
+      eb:SetFontObject(ChatFontNormal)
+      eb:SetJustifyH("CENTER")
+      dlg.edit = eb
+
+      local preview = dlg:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+      preview:SetPoint("LEFT", boxFrame, "RIGHT", 10, 0)
+      dlg.preview = preview
+
+      local function refreshPreview()
+        local n = tonumber(eb:GetText())
+        if n and n >= 1 then
+          preview:SetText(("Returns at level %d"):format(level() + n))
+        else
+          preview:SetText("Enter 1 - 99 levels")
+        end
+      end
+      eb:SetScript("OnTextChanged", refreshPreview)
+
+      local function submit()
+        local n = tonumber(eb:GetText())
+        if not n or n < 1 then
+          Luna.Print("Enter how many levels to set the zone aside (1 or more).")
+          return
+        end
+        dlg:Hide()
+        R.AvoidTop(n)
+      end
+      eb:SetScript("OnEnterPressed", submit)
+      eb:SetScript("OnEscapePressed", function() dlg:Hide() end)
+
+      local okBtn = flatButton(dlg, "Set aside", 92, 22)
+      okBtn:SetAccent(true)
+      okBtn:SetPoint("BOTTOMLEFT", 14, 12)
+      okBtn:SetScript("OnClick", submit)
+
+      local cancelBtn = flatButton(dlg, "Cancel", 74, 22)
+      cancelBtn:SetPoint("BOTTOMRIGHT", -14, 12)
+      cancelBtn:SetScript("OnClick", function() dlg:Hide() end)
+
+      dlg.Refresh = refreshPreview
+      avoidDlg = dlg
+    end
+    avoidDlg.title:SetText("|cffd8c4ffSet aside " .. tostring(zoneName) .. "|r")
+    avoidDlg.edit:SetText("2")
+    avoidDlg.Refresh()
+    avoidDlg:Show()
+    avoidDlg.edit:SetFocus()
+    avoidDlg.edit:HighlightText()
+  end
+
   -- Too hard: stop recommending the shown zone (you choose for how long).
   -- Shift-click: bring back every zone you set aside.
   frame.hard = footButton("Too hard", 62, "Zone too hard?", function()
@@ -824,8 +914,11 @@ function P.Create()
       local top = R.TopZone()
       if not top then return end
       showChoices(self, "Set aside " .. top.name, {
+        { text = ("For 1 level (until %d)"):format(level() + 1), fn = function() R.AvoidTop(1) end },
+        { text = ("For 2 levels (until %d)"):format(level() + 2), fn = function() R.AvoidTop(2) end },
         { text = ("For 3 levels (until %d)"):format(level() + 3), fn = function() R.AvoidTop(3) end },
         { text = ("For 5 levels (until %d)"):format(level() + 5), fn = function() R.AvoidTop(5) end },
+        { text = "|cff66ccffCustom number of levels...|r", fn = function() showAvoidLevelsDialog(top.name) end },
         { text = "Until I bring it back", fn = function() R.AvoidTop(nil) end },
       })
     end)
@@ -1188,7 +1281,7 @@ local settingsWin
 function P.ShowSettings()
   if not settingsWin then
     local w = CreateFrame("Frame", "LunaSettingsWindow", UIParent)
-    w:SetSize(320, 386)
+    w:SetSize(320, 412)
     w:SetPoint("CENTER")
     w:SetFrameStrata("DIALOG")
     w:SetClampedToScreen(true)
@@ -1234,6 +1327,8 @@ function P.ShowSettings()
       function() Luna.CycleStyle() end)
     addRow("Difficulty", function() return Luna.db.difficulty or "Normal" end,
       function() Luna.Ranking.CycleDifficulty() end)
+    addRow("Prioritize class quests", function() return onOff(Luna.db.prioritizeClassQuests ~= false) end,
+      function() Luna.ToggleClassPriority() end, function() return Luna.db.prioritizeClassQuests ~= false end)
     addRow("Auto turn-in", function() return onOff(Luna.db.autoTurnIn) end,
       function() Luna.Auto.Toggle("turnin") end, function() return Luna.db.autoTurnIn end)
     addRow("Auto accept", function() return onOff(Luna.db.autoAccept) end,

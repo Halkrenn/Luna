@@ -368,6 +368,7 @@ function P.ShoppingList(opts)
 
   -- 2) Zone pickups + follow-up chain item quests in the target zone.
   local style = Luna.db and Luna.db.questStyle or "Balanced"
+  local prioClass = not (Luna.db and Luna.db.prioritizeClassQuests == false)
   if targetLower then
     local seenQ = {}
     local zoneList = B.zoneBuyQuests and B.zoneBuyQuests[targetLower]
@@ -380,7 +381,7 @@ function P.ShoppingList(opts)
         local wanted = color == "yellow" or color == "orange"
           or (style == "Balanced" and color == "green")
           or (style == "Every Quest" and (color == "green" or color == "grey"))
-          or (a.isClass and color ~= "red")
+          or (prioClass and a.isClass and color ~= "red")
         if wanted then
           add(a.questID, a.title, false, a.isChain and "chain" or "pickup")
         end
@@ -395,7 +396,7 @@ function P.ShoppingList(opts)
           local wanted = color == "yellow"
             or (style == "Balanced" and color == "green")
             or (style == "Every Quest" and (color == "green" or color == "grey"))
-            or ((a.isClass or a.dungeonChain) and color ~= "orange" and color ~= "red")
+            or (((prioClass and a.isClass) or a.dungeonChain) and color ~= "orange" and color ~= "red")
           if wanted then
             add(a.questID, a.title, false, "pickup")
           end

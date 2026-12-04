@@ -350,7 +350,11 @@ local function skipReason(q, style, grouped)
   if color == "red" then
     return q.color == "red" and "red - 5+ levels above you" or "too hard for Relaxed difficulty"
   end
-  if isClassQuest(q) then return nil end -- class abilities: never skipped in any mode
+local function prioClassQuests()
+  return not (Luna.db and Luna.db.prioritizeClassQuests == false)
+end
+
+  if prioClassQuests() and isClassQuest(q) then return nil end -- class abilities: never skipped in any mode
   if isDungeonChain(q) then return nil end -- leads to a relevant dungeon quest
   if color == "grey" and style ~= "Every Quest" then return "grey - skipped (switch to Slow to include)" end
   if color == "green" and style == "Fastest" then return "green - skipped in Speed mode (switch to Balanced or Slow)" end
@@ -399,11 +403,13 @@ local function newStep(q, kind)
           + (kind == "pickup" and S.BONUS_PICKUP or 0)
   if q.isClass or isClassQuest(q) then
     s.isClass = true
-    if kind ~= "pickup" then
-      s.bonus = s.bonus + S.BONUS_CLASS
-      s.isClassPriority = true
-    else
-      s.bonus = s.bonus + 10
+    if prioClassQuests() then
+      if kind ~= "pickup" then
+        s.bonus = s.bonus + S.BONUS_CLASS
+        s.isClassPriority = true
+      else
+        s.bonus = s.bonus + 10
+      end
     end
   elseif isDungeonChain(q) and (color == "green" or color == "grey") then
     s.isDungeonChain = true
@@ -785,16 +791,17 @@ function S.Compute()
     if focus then allowedZone[focus] = true
     elseif not Luna.Ranking.IsAvoided(hereZone) then allowedZone[hereZone] = true end
     local pickups, farPickups, seenPickup = {}, {}, {}
+    local prioClass = prioClassQuests()
     local avail = (Luna.DataStore and Luna.DataStore.AvailablePickups and Luna.DataStore.AvailablePickups())
       or (Luna.Questie and Luna.Questie.available) or {}
     for _, a in ipairs(avail) do
       if a.questID and not inLog[a.questID] and not seenPickup[a.questID]
          and not Luna.Questie.IsBlocked(a.questID) and not sessionSkip[a.questID]
-         and (allowedZone[(a.zone or ""):lower()] or a.isClass) then
+         and (allowedZone[(a.zone or ""):lower()] or (prioClass and a.isClass)) then
         local color = Luna.PlanColor(a.level)
         local dChain = a.dungeonChain
-        local isPriority = a.isClass or dChain
-        -- Class quests and dungeon chains are included in all pacing modes (even green/grey).
+        local isPriority = (prioClass and a.isClass) or dChain
+        -- Prioritized class quests and dungeon chains are included in all pacing modes.
         local wanted = isPriority and color ~= "orange" and color ~= "red"
         if not wanted then
           if style == "Fastest" then
@@ -809,7 +816,7 @@ function S.Compute()
           or (Luna.DataStore and Luna.DataStore.LocateStarter and Luna.DataStore.LocateStarter(a.questID))
           or a.target)
         if t and not isLocal(t) then
-          if a.isClass then
+          if prioClass and a.isClass then
             -- a class quest giver in another zone (often a capital city):
             -- "next time you're there", and picked up on the way (step 2b)
             local cs = newStep({ title = a.title, questID = a.questID, level = a.level, color = color,
@@ -896,7 +903,7 @@ function S.Compute()
       end
       local filtered = {}
       for _, p in ipairs(pickups) do
-        if p.quest.isClass or p.quest.dungeonChain or p.isDungeonPickup then
+        if (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup then
           filtered[#filtered + 1] = p
         elseif nearAnyPoint(p.world, baseAnchors, S.SPEED_CLUSTER_YARDS)
             or nearAnyPoint(p._objWorld, baseAnchors, S.SPEED_CLUSTER_YARDS) then
@@ -932,14 +939,14 @@ function S.Compute()
         if st.world then yellowAnchors[#yellowAnchors + 1] = st.world end
       end
       for _, p in ipairs(pickups) do
-        if p.color ~= "green" or p.quest.isClass or p.quest.dungeonChain or p.isDungeonPickup then
+        if p.color ~= "green" or (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup then
           if p.world then yellowAnchors[#yellowAnchors + 1] = p.world end
           if p._objWorld then yellowAnchors[#yellowAnchors + 1] = p._objWorld end
         end
       end
       local filtered = {}
       for _, p in ipairs(pickups) do
-        if p.color ~= "green" or p.quest.isClass or p.quest.dungeonChain or p.isDungeonPickup
+        if p.color ~= "green" or (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup
            or nearAnyPoint(p.world, yellowAnchors, S.NORMAL_GREEN_YARDS)
            or nearAnyPoint(p._objWorld, yellowAnchors, S.NORMAL_GREEN_YARDS) then
           filtered[#filtered + 1] = p
@@ -1028,7 +1035,7 @@ function S.Compute()
       local q = s.quest
       local losing = s.kind ~= "pickup" and q.level and q.level > 0 and lvl - q.level >= S.XP_LOSS_GAP
       if losing then info.urgent[#info.urgent + 1] = q.title or "?" end
-      local urgent = losing or s.isClass -- class quests are worth a bigger detour too
+      local urgent = losing or (prioClassQuests() and s.isClass) -- prioritized class quests are worth a bigger detour too
       local zone = s.target and Loc.MapName(s.target.mapID) or "?"
       info.zones[zone] = (info.zones[zone] or 0) + 1
       local wc, wx, wy

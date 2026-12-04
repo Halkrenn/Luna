@@ -190,6 +190,17 @@ function Luna.CycleStyle()
   Luna.SetStyle(STYLE_CYCLE[Luna.db.questStyle] or "Balanced")
 end
 
+function Luna.ToggleClassPriority(val)
+  if val ~= nil then
+    Luna.db.prioritizeClassQuests = val and true or false
+  else
+    Luna.db.prioritizeClassQuests = (Luna.db.prioritizeClassQuests == false)
+  end
+  Luna.Print("Prioritize class quests: " .. (Luna.db.prioritizeClassQuests and "ON" or "OFF"))
+  if Luna.Steps and Luna.Steps.ClearSticky then Luna.Steps.ClearSticky() end
+  Luna.RequestRefresh("classPriority")
+end
+
 function Luna.ShowErrors()
   local errs = Luna.db.errors
   if #errs == 0 then
@@ -345,6 +356,7 @@ function Luna.HandleSlash(msg)
     line("/luna pointer size [16-128] - arrow size (or scroll the mouse wheel on the arrow)")
     line("/luna pointer text [50-200] - arrow text size in % (or Shift + mouse wheel on the arrow)")
     line("/luna style speed|balanced|slow - quest pacing (normal/fastest/every also work)")
+    line("/luna class [on|off] - toggle prioritizing class quests")
     line("/luna status - what Luna knows about you")
     line("/luna setup - settings")
     line("/luna bug - copy a privacy-safe bug report for GitHub (/luna feedback)")
@@ -500,6 +512,10 @@ function Luna.HandleSlash(msg)
       local cur = Luna.STYLE_LABEL[Luna.db.questStyle] or Luna.db.questStyle
       Luna.Print("Quest pacing is " .. tostring(cur) .. ". Use /luna style speed | balanced | slow")
     end
+  elseif cmd == "class" then
+    if rest == "on" then Luna.ToggleClassPriority(true)
+    elseif rest == "off" then Luna.ToggleClassPriority(false)
+    else Luna.ToggleClassPriority() end
   elseif cmd == "status" then
     Luna.PrintStatus()
   elseif cmd == "setup" or cmd == "settings" then

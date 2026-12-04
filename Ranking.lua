@@ -314,7 +314,8 @@ function R.ScoreZone(name, z, level, hereLower, continent, qs, force)
       elseif tooHighForNow(q.level, level) then waiting = waiting + 1
       elseif color == "yellow" or color == "orange" then good = good + 1
       elseif color == "green" or color == "grey" then
-        local isSpecial = Luna.Steps and ((Luna.Steps.IsClassQuest and Luna.Steps.IsClassQuest(q)) or (Luna.Steps.IsDungeonChain and Luna.Steps.IsDungeonChain(q)))
+        local prioClass = not (Luna.db and Luna.db.prioritizeClassQuests == false)
+        local isSpecial = Luna.Steps and ((prioClass and Luna.Steps.IsClassQuest and Luna.Steps.IsClassQuest(q)) or (Luna.Steps.IsDungeonChain and Luna.Steps.IsDungeonChain(q)))
         if isSpecial or style == "Every Quest" or (style == "Balanced" and color == "green") then
           green = green + 1
         end
@@ -412,6 +413,7 @@ function R.Compute()
 
   -- Count available pickups (QuestieDB or native client + LunaDB) per zone once, before scoring.
   local style = (Luna.db and Luna.db.questStyle) or "Balanced"
+  local prioClass = not (Luna.db and Luna.db.prioritizeClassQuests == false)
   R.pickupsByZone = {}
   local avail = (Luna.DataStore and Luna.DataStore.AvailablePickups and Luna.DataStore.AvailablePickups())
     or (Luna.Questie and Luna.Questie.available) or {}
@@ -424,7 +426,7 @@ function R.Compute()
       if tooHighForNow(a.level, level) then -- the route won't send you there yet
       elseif color == "yellow" or color == "orange" then p.good = p.good + 1
       elseif color == "green" or color == "grey" then
-        if a.isClass or a.dungeonChain or style == "Every Quest" or (style == "Balanced" and color == "green") then
+        if (prioClass and a.isClass) or a.dungeonChain or style == "Every Quest" or (style == "Balanced" and color == "green") then
           p.green = p.green + 1
         end
       end

@@ -11,7 +11,7 @@
 local ADDON_NAME, Luna = ...
 _G.Luna = Luna -- also reachable in-game with /dump Luna.state (handy for debugging)
 
-Luna.VERSION = "0.9.6-beta"
+Luna.VERSION = "0.9.7-beta"
 Luna.REPO_URL = "https://github.com/Halkrenn/Luna"
 Luna.ISSUES_URL = "https://github.com/Halkrenn/Luna/issues/new"
 
@@ -34,6 +34,7 @@ Luna.DEFAULTS = {
   autoTurnIn = false,      -- Phase 3, OFF by default
   autoSellJunk = false,    -- Phase 3, OFF by default
   mapRoute = true,         -- numbered route pins on the World Map
+  prioritizeClassQuests = true, -- prioritize class quests even when green/grey or in another zone
   errors = {},
 }
 

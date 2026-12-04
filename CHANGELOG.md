@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7-beta
+- Updated the **Too hard** zone menu with **For 1 level**, **For 2 levels**, and a **Custom number of levels...** input box so you can set a zone aside for any number of levels and automatically return later.
+- Added a **Prioritize class quests** toggle in **Menu -> Options**, **Settings**, and `/luna class [on|off]` so players focusing purely on XP leveling can turn off aggressive class-quest priority.
+
 ## 0.9.6-beta
 - Added automatic quest prep, bait, and usable-item guidance using QuestieDB `requiredSourceItems`, `extraObjectives`, `sourceItemId` tooltips, and clean-room `Data/QuestHints.lua` (including *Terror of the Desert Skies* bait hints).
 
