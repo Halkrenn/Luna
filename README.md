@@ -6,6 +6,18 @@
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/route.jpg" alt="Luna World Map Route" width="680" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/panel.jpg" alt="Luna Quest Panel" height="320" />
+  <img src="docs/screenshots/menu.jpg" alt="Luna Options Menu" height="320" />
+</p>
+
+---
+
 ## Features
 
 - **Smart Zone Ranking:** Recommends the best zone for your level, class quests, dungeon chains, and travel distance — or lets you pin any zone (`Stay`).

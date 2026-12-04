@@ -1,0 +1,17 @@
+package-as: Luna
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
+
+ignore:
+  - .github
+  - .gitignore
+  - .gitattributes
+  - .pkgmeta
+  - CHANGELOG.md
+  - LICENSE
+  - README.md
+  - docs
+  - tools
+  - Media/LunaLogo.png

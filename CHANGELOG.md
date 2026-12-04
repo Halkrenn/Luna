@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.9.3-beta
+- Added three distinct quest pacing modes (**Speed**, **Balanced**, **Slow**) accessible from the header dropdown and `/luna style speed|balanced|slow`:
+  - **Speed:** Focuses on tightly clustered yellow quests, local open-world dungeon pickups, faster zone transitions, and a level-range dungeon XP callout.
+  - **Balanced:** Includes yellow quests, nearby green quests, local dungeon pickups, and class quests.
+  - **Slow:** Includes yellow, green, and grey quests and encourages finishing each zone before moving on.
+- Kept class quests enabled across **all** pacing modes (including when green or grey).
+- Updated GitHub repository links to `https://github.com/Halkrenn/Luna`, added CurseForge logo (`Media/LunaLogo.png`), packaging metadata, and polished `/luna bug` multi-line formatting.
+
+## 0.9.2-beta
+- Filtered phantom QuestieDB pickups whose required item has no drops or vendors and only comes from uncompleted quest rewards (e.g., *An Apple Treat*).
+- Logged skipped missing QuestieDB quest-giver NPCs (`Luna.db.missingNpcs`).
+- Added privacy-safe `/luna bug` (and **Menu -> Report a bug / feedback...**) copy window, GitHub issue template, and `tools/merge_submissions.py`.
+
+## 0.9.1-beta
+- Upgraded World Map route overlay to render above Blizzard quest pins with dual-layer outlined route lines, dark-rimmed circles, pulsing target halo, and two-ring town fan-out.
+
+## 0.9.0-beta
+- Added clean-room `LunaDB` recorder + native `C_QuestLine` standalone fallback when `QuestieDB` is not installed.
+- Added WoW: Forever zones (*Zephras Isle*, *Riverglades*, *Mount Hyjal*), dungeons, and transport routes.
+- Added Quest & Zone AH / vendor shopping lists (`/luna buy`).
