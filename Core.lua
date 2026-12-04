@@ -11,7 +11,7 @@
 local ADDON_NAME, Luna = ...
 _G.Luna = Luna -- also reachable in-game with /dump Luna.state (handy for debugging)
 
-Luna.VERSION = "0.9.3-beta"
+Luna.VERSION = "0.9.4-beta"
 Luna.REPO_URL = "https://github.com/Halkrenn/Luna"
 Luna.ISSUES_URL = "https://github.com/Halkrenn/Luna/issues/new"
 

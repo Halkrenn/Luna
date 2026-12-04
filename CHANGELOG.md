@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.4-beta
+- Replaced the placeholder minimap and panel title icons with custom `Media/LunaIcon.tga`.
+- Added the new **Luna Compass** (`Media/ArrowLuna.tga`) on-screen directional arrow style.
+- Added hero banner and clean showcase gallery images for CurseForge and GitHub.
+
 ## 0.9.3-beta
 - Added three distinct quest pacing modes (**Speed**, **Balanced**, **Slow**) accessible from the header dropdown and `/luna style speed|balanced|slow`:
   - **Speed:** Focuses on tightly clustered yellow quests, local open-world dungeon pickups, faster zone transitions, and a level-range dungeon XP callout.

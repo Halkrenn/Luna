@@ -34,10 +34,11 @@ local frame
 -- (small picture, so it looks blurry when drawn big).
 local MEDIA = "Interface\\AddOns\\Luna\\Media\\"
 A.STYLES = {
-  { key = "nav",     name = "Navigation", file = MEDIA .. "ArrowNav.tga" },
-  { key = "chevron", name = "Chevron",    file = MEDIA .. "ArrowChevron.tga" },
-  { key = "dart",    name = "Dart",       file = MEDIA .. "ArrowDart.tga" },
-  { key = "classic", name = "Classic",    file = "Interface\\Minimap\\MinimapArrow" },
+  { key = "luna",    name = "Luna Compass", file = MEDIA .. "ArrowLuna.tga" },
+  { key = "nav",     name = "Navigation",   file = MEDIA .. "ArrowNav.tga" },
+  { key = "chevron", name = "Chevron",      file = MEDIA .. "ArrowChevron.tga" },
+  { key = "dart",    name = "Dart",         file = MEDIA .. "ArrowDart.tga" },
+  { key = "classic", name = "Classic",      file = "Interface\\Minimap\\MinimapArrow" },
 }
 A.MIN_SIZE, A.MAX_SIZE, A.SIZE_STEP = 16, 128, 2 -- arrow size in pixels
 A.MIN_TEXT, A.MAX_TEXT, A.TEXT_STEP = 50, 200, 5  -- text size, percent of normal

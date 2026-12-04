@@ -1,4 +1,4 @@
-<p align="center"><img src="Media/LunaLogo.png" alt="Luna Logo" width="160" /></p>
+<p align="center"><img src="docs/images/banner.png" alt="Luna Quest Helper" width="840" /></p>
 
 # Luna
 
@@ -7,11 +7,11 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/route.jpg" alt="Luna World Map Route" width="680" />
-</p>
-<p align="center">
-  <img src="docs/screenshots/panel.jpg" alt="Luna Quest Panel" height="320" />
-  <img src="docs/screenshots/menu.jpg" alt="Luna Options Menu" height="320" />
+  <img src="docs/images/gallery_route.png" alt="Luna World Map Route Overlay" width="420" />
+  <img src="docs/images/gallery_travel_arrow.png" alt="Luna Smart Travel and Directional Arrow" width="420" />
+  <br />
+  <img src="docs/images/gallery_pacing_settings.png" alt="Luna Pacing Modes and Settings" width="420" />
+  <img src="docs/images/gallery_menu.png" alt="Luna Menu and Bug Reporting" width="420" />
 </p>
 
 ## What it does
