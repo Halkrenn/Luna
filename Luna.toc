@@ -5,6 +5,7 @@
 ## Version: 0.9.3-beta
 ## SavedVariables: LunaDB
 ## OptionalDeps: QuestieDB, WaypointUI, Auctionator
+## X-Curse-Project-ID: 1850337
 
 # ---------------------------------------------------------------------------
 # Lines starting with a single # are comments.
