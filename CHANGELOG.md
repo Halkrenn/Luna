@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5-beta
+- Item objectives sold by friendly vendors (such as *Healing Potion* for *Liquid Stone*) now route to the nearest friendly vendor instead of random world-drop chests or mobs.
+- World-drop item objectives now strictly prefer spawns in the quest's own zone first, and objective cache keys include the player's current map so routes stay fresh when traveling.
+
 ## 0.9.4-beta
 - Replaced the placeholder minimap and panel title icons with custom `Media/LunaIcon.tga`.
 - Added the new **Luna Compass** (`Media/ArrowLuna.tga`) on-screen directional arrow style.
