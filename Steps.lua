@@ -1256,6 +1256,40 @@ function S.ProgressLines(step, maxLines)
     end
   end
 
+  if not multi then
+    if details and details.requiredSourceItems and #out < cap then
+      for _, it in ipairs(details.requiredSourceItems) do
+        if Luna.API.GetItemCount(it.itemID) == 0 then
+          local line = "|cffffcc66Need first:|r " .. (it.name or ("Item " .. it.itemID))
+          if it.hint and it.hint ~= "" then line = line .. " |cff88aacc- " .. it.hint .. "|r" end
+          out[#out + 1] = line
+          if #out >= cap then return out end
+        end
+      end
+    end
+    local qHint = qid and Luna.Data and Luna.Data.QuestHints and Luna.Data.QuestHints[qid]
+    if qHint and #out < cap then
+      out[#out + 1] = "|cff99ddffTip:|r " .. qHint
+    elseif details and details.extraHints and details.extraHints[1] and #out < cap then
+      out[#out + 1] = "|cff99ddffTip:|r " .. truncateText(details.extraHints[1], 76)
+    end
+    if not qHint and details and details.sourceItemId and #out < cap then
+      if Luna.API.GetItemCount(details.sourceItemId) > 0 then
+        local useText = Luna.API.GetItemUseText(details.sourceItemId)
+        local itemName = details.sourceItemName
+        if (not itemName or itemName == "") and C_Item and C_Item.GetItemNameByID then
+          local okN, n = pcall(C_Item.GetItemNameByID, details.sourceItemId)
+          itemName = okN and Luna.API.Clean(n) or nil
+        end
+        local line = "|cff99ddffUse:|r " .. (itemName or "Quest item")
+        if useText and useText ~= "" then
+          line = line .. " |cff88aacc- " .. truncateText(useText, 58) .. "|r"
+        end
+        out[#out + 1] = line
+      end
+    end
+  end
+
   if #out == 0 and not multi and details and details.summary and details.summary ~= "" then
     out[1] = "|cff999999" .. truncateText(details.summary, 70) .. "|r"
   end

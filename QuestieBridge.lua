@@ -376,6 +376,125 @@ local function objectivePoints(id, state)
   local ok, ob = pcall(QuestDB.objectives, id)
   if not ok or type(ob) ~= "table" then return nil end
   local points, label = {}, nil
+  local okZs, zs = pcall(QuestDB.zoneOrSort, id)
+  local questMap = (okZs and zs and zs > 0) and areaToMap[zs] or nil
+  local here = Luna.state.char.loc and Luna.state.char.loc.mapID
+  local top = Luna.Ranking and Luna.Ranking.TopZone and Luna.Ranking.TopZone()
+  local topMap = top and Luna.Locate and Luna.Locate.MapIDForZone and Luna.Locate.MapIDForZone(top.name)
+
+  local function addItemSources(outPts, itemID, textHint)
+    local name = firstName(ItemDB, itemID)
+    local handledVendor = false
+    local okCls, cls = pcall(ItemDB.class, itemID)
+    if not (okCls and cls == 12) then
+      local okV, vendors = pcall(ItemDB.vendors, itemID)
+      if okV and type(vendors) == "table" and #vendors > 0 then
+        local vLocal, vFallback = {}, {}
+        for i, vid in ipairs(vendors) do
+          if i > 120 then break end
+          if friendlyNpc(vid) then
+            local okS, spawns = pcall(NpcDB.spawns, vid)
+            local isLocal = false
+            if okS and type(spawns) == "table" then
+              for areaId in pairs(spawns) do
+                local m = areaToMap[areaId]
+                if m and (m == here or m == questMap or m == topMap) then isLocal = true; break end
+              end
+            end
+            if isLocal then
+              vLocal[#vLocal + 1] = vid
+              if #vLocal >= 8 then break end
+            elseif #vFallback < 6 then
+              vFallback[#vFallback + 1] = vid
+            end
+          end
+        end
+        local vUse = #vLocal > 0 and vLocal or vFallback
+        if #vUse > 0 then
+          for _, vid in ipairs(vUse) do addNpc(outPts, vid, false, false) end
+          handledVendor = true
+          return "Buy " .. (textHint or name or "item")
+        end
+      end
+    end
+
+    if not handledVendor then
+      local function addBestDroppers(list, db, addFn, withLvl)
+        local inQuest, inNear, fallback = {}, {}, {}
+        for i, did in ipairs(list) do
+          if i > 120 then break end
+          local okS, spawns = pcall(db.spawns, did)
+          local hitQuest, hitNear = false, false
+          if okS and type(spawns) == "table" then
+            for areaId in pairs(spawns) do
+              local m = areaToMap[areaId]
+              if m then
+                if questMap and m == questMap then hitQuest = true; break end
+                if m == here or m == topMap then hitNear = true end
+              else
+                local ents = B.dungeonEntrances[areaId]
+                if ents then
+                  for _, e in ipairs(ents) do
+                    if questMap and e.mapID == questMap then hitQuest = true; break end
+                    if e.mapID == here or e.mapID == topMap then hitNear = true end
+                  end
+                  if hitQuest then break end
+                end
+              end
+            end
+          elseif db.zoneID then
+            local okZ, zid = pcall(db.zoneID, did)
+            local ents = okZ and zid and B.dungeonEntrances[zid]
+            if ents then
+              for _, e in ipairs(ents) do
+                if questMap and e.mapID == questMap then hitQuest = true; break end
+                if e.mapID == here or e.mapID == topMap then hitNear = true end
+              end
+            end
+          end
+          if hitQuest then
+            inQuest[#inQuest + 1] = did
+            if #inQuest >= 8 then break end
+          elseif hitNear and #inNear < 8 then
+            inNear[#inNear + 1] = did
+          elseif #fallback < 5 then
+            fallback[#fallback + 1] = did
+          end
+        end
+        local chosen = #inQuest > 0 and inQuest or (#inNear > 0 and inNear or fallback)
+        for _, did in ipairs(chosen) do
+          if withLvl then addFn(outPts, did, true, true) else addFn(outPts, did, true) end
+        end
+      end
+      local okN, npcs = pcall(ItemDB.npcDrops, itemID)
+      if okN and type(npcs) == "table" then addBestDroppers(npcs, NpcDB, addNpc, true) end
+      local okO, objs = pcall(ItemDB.objectDrops, itemID)
+      if okO and type(objs) == "table" then addBestDroppers(objs, ObjectDB, addObject, false) end
+      return textHint or name
+    end
+  end
+
+  -- Prerequisite items (bait, keys, summoning items) needed before the main objective.
+  if QuestDB.requiredSourceItems then
+    local okReq, reqItems = pcall(QuestDB.requiredSourceItems, id)
+    if okReq and type(reqItems) == "table" and #reqItems > 0 then
+      local srcId
+      if QuestDB.sourceItemId then
+        local okS, v = pcall(QuestDB.sourceItemId, id)
+        if okS and type(v) == "number" then srcId = v end
+      end
+      for _, reqId in ipairs(reqItems) do
+        if type(reqId) == "number" and reqId > 0 and reqId ~= srcId and API.GetItemCount(reqId) == 0 then
+          local reqPts = {}
+          local reqLbl = addItemSources(reqPts, reqId, firstName(ItemDB, reqId))
+          if #reqPts > 0 then
+            return reqPts, "Need: " .. (reqLbl or ("Item " .. reqId))
+          end
+        end
+      end
+    end
+  end
+
   if typeOpen(state, "monster", "event") then
     for _, o in ipairs(ob[1] or {}) do
       local name = firstName(NpcDB, o[1])
@@ -393,104 +512,11 @@ local function objectivePoints(id, state)
     end
   end
   if typeOpen(state, "item") then
-    local okZs, zs = pcall(QuestDB.zoneOrSort, id)
-    local questMap = (okZs and zs and zs > 0) and areaToMap[zs] or nil
-    local here = Luna.state.char.loc and Luna.state.char.loc.mapID
-    local top = Luna.Ranking and Luna.Ranking.TopZone and Luna.Ranking.TopZone()
-    local topMap = top and Luna.Locate and Luna.Locate.MapIDForZone and Luna.Locate.MapIDForZone(top.name)
     for _, o in ipairs(ob[3] or {}) do
       local name = firstName(ItemDB, o[1])
       if not isFinished(state, o[2], name) then
-        -- Vendor-sold tradeable items (e.g. Healing Potion for Liquid Stone):
-        -- send the player to a nearby friendly vendor instead of random world drops.
-        local handledVendor = false
-        local okCls, cls = pcall(ItemDB.class, o[1])
-        if not (okCls and cls == 12) then
-          local okV, vendors = pcall(ItemDB.vendors, o[1])
-          if okV and type(vendors) == "table" and #vendors > 0 then
-            local vLocal, vFallback = {}, {}
-            for i, vid in ipairs(vendors) do
-              if i > 120 then break end
-              if friendlyNpc(vid) then
-                local okS, spawns = pcall(NpcDB.spawns, vid)
-                local isLocal = false
-                if okS and type(spawns) == "table" then
-                  for areaId in pairs(spawns) do
-                    local m = areaToMap[areaId]
-                    if m and (m == here or m == questMap or m == topMap) then isLocal = true; break end
-                  end
-                end
-                if isLocal then
-                  vLocal[#vLocal + 1] = vid
-                  if #vLocal >= 8 then break end
-                elseif #vFallback < 6 then
-                  vFallback[#vFallback + 1] = vid
-                end
-              end
-            end
-            local vUse = #vLocal > 0 and vLocal or vFallback
-            if #vUse > 0 then
-              for _, vid in ipairs(vUse) do addNpc(points, vid, false, false) end
-              label = label or ("Buy " .. (o[2] or name or "item"))
-              handledVendor = true
-            end
-          end
-        end
-
-        if not handledVendor then
-          local function addBestDroppers(list, db, addFn, withLvl)
-            local inQuest, inNear, fallback = {}, {}, {}
-            for i, did in ipairs(list) do
-              if i > 120 then break end
-              local okS, spawns = pcall(db.spawns, did)
-              local hitQuest, hitNear = false, false
-              if okS and type(spawns) == "table" then
-                for areaId in pairs(spawns) do
-                  local m = areaToMap[areaId]
-                  if m then
-                    if questMap and m == questMap then hitQuest = true; break end
-                    if m == here or m == topMap then hitNear = true end
-                  else
-                    local ents = B.dungeonEntrances[areaId]
-                    if ents then
-                      for _, e in ipairs(ents) do
-                        if questMap and e.mapID == questMap then hitQuest = true; break end
-                        if e.mapID == here or e.mapID == topMap then hitNear = true end
-                      end
-                      if hitQuest then break end
-                    end
-                  end
-                end
-              elseif db.zoneID then
-                local okZ, zid = pcall(db.zoneID, did)
-                local ents = okZ and zid and B.dungeonEntrances[zid]
-                if ents then
-                  for _, e in ipairs(ents) do
-                    if questMap and e.mapID == questMap then hitQuest = true; break end
-                    if e.mapID == here or e.mapID == topMap then hitNear = true end
-                  end
-                end
-              end
-              if hitQuest then
-                inQuest[#inQuest + 1] = did
-                if #inQuest >= 8 then break end
-              elseif hitNear and #inNear < 8 then
-                inNear[#inNear + 1] = did
-              elseif #fallback < 5 then
-                fallback[#fallback + 1] = did
-              end
-            end
-            local chosen = #inQuest > 0 and inQuest or (#inNear > 0 and inNear or fallback)
-            for _, did in ipairs(chosen) do
-              if withLvl then addFn(points, did, true, true) else addFn(points, did, true) end
-            end
-          end
-          local okN, npcs = pcall(ItemDB.npcDrops, o[1])
-          if okN and type(npcs) == "table" then addBestDroppers(npcs, NpcDB, addNpc, true) end
-          local okO, objs = pcall(ItemDB.objectDrops, o[1])
-          if okO and type(objs) == "table" then addBestDroppers(objs, ObjectDB, addObject, false) end
-          label = label or o[2] or name
-        end
+        local lbl = addItemSources(points, o[1], o[2])
+        label = label or lbl or name
       end
     end
   end
@@ -508,6 +534,25 @@ local function objectivePoints(id, state)
     if okT and type(trig) == "table" and not isFinished(state, trig[1]) then
       addSpawns(points, trig[2], nil, true)
       label = label or trig[1]
+    end
+  end
+  if #points == 0 and QuestDB.extraObjectives then
+    local okEo, extras = pcall(QuestDB.extraObjectives, id)
+    if okEo and type(extras) == "table" then
+      for _, eo in ipairs(extras) do
+        if type(eo) == "table" then
+          if type(eo[1]) == "table" then addSpawns(points, eo[1], nil, true) end
+          if type(eo[5]) == "table" then
+            for _, ref in ipairs(eo[5]) do
+              if type(ref) == "table" then
+                if ref[1] == "monster" and type(ref[2]) == "number" then addNpc(points, ref[2], true, true)
+                elseif ref[1] == "object" and type(ref[2]) == "number" then addObject(points, ref[2], true) end
+              end
+            end
+          end
+          if type(eo[3]) == "string" and eo[3] ~= "" then label = label or eo[3] end
+        end
+      end
     end
   end
   return points, label
@@ -939,10 +984,21 @@ function B.LocateQuest(q)
   -- are done, so finishing one part gives a fresh set of spots.
   local state = objectiveState(q.questID)
   local doneKey = state and (table.concat(state.done, "|") .. "#" .. #state.open) or ""
+  local reqKey = ""
+  if QuestDB.requiredSourceItems then
+    local okR, reqs = pcall(QuestDB.requiredSourceItems, q.questID)
+    if okR and type(reqs) == "table" and #reqs > 0 then
+      local parts = {}
+      for _, rid in ipairs(reqs) do
+        if type(rid) == "number" then parts[#parts + 1] = API.GetItemCount(rid) > 0 and "1" or "0" end
+      end
+      if #parts > 0 then reqKey = "r" .. table.concat(parts) end
+    end
+  end
   local here = (Luna.state.char and Luna.state.char.loc and Luna.state.char.loc.mapID) or 0
-  local entry = cached("obj" .. here .. ":" .. doneKey .. "#", q.questID, function(id) return objectivePoints(id, state) end)
+  local entry = cached("obj" .. here .. ":" .. reqKey .. ":" .. doneKey .. "#", q.questID, function(id) return objectivePoints(id, state) end)
   if not entry and (not state or #state.done == 0 or #state.open == 0) then
-    entry = cached("obj" .. here .. ":", q.questID, objectivePoints)
+    entry = cached("obj" .. here .. ":" .. reqKey .. ":", q.questID, objectivePoints)
   end
   return target(entry, "objective", "obj" .. q.questID)
 end
@@ -1023,6 +1079,86 @@ function B.QuestDetails(questID)
     end
   end
 
+  local function resolveItemHint(itemID)
+    local hint
+    local okOD, objs = pcall(ItemDB.objectDrops, itemID)
+    if okOD and type(objs) == "table" then
+      for i, oid in ipairs(objs) do
+        if i > 12 then break end
+        local n = firstName(ObjectDB, oid)
+        if n and n ~= "" then hint = "Loot " .. n; break end
+      end
+    end
+
+    if not hint then
+      local okND, npcs = pcall(ItemDB.npcDrops, itemID)
+      if okND and type(npcs) == "table" then
+        local firstNpc
+        for i, nid in ipairs(npcs) do
+          if i > 20 then break end
+          local n = firstName(NpcDB, nid)
+          if n and n ~= "" then
+            if npcRankTag(nid) == "Boss" then
+              hint = "Kill " .. n
+              break
+            elseif not firstNpc then
+              firstNpc = n
+            end
+          end
+        end
+        if not hint and firstNpc then hint = firstNpc end
+      end
+    end
+
+    if not hint and ItemDB.vendors then
+      local okV, v = pcall(ItemDB.vendors, itemID)
+      if okV and type(v) == "table" and #v > 0 then hint = "Vendor" end
+    end
+
+    if not hint then
+      local t = tradeInfo(itemID)
+      if t and t.ok then hint = t.vendor and "Vendor" or "Auction House" end
+    end
+    return hint
+  end
+
+  if QuestDB.sourceItemId then
+    local okSrc, srcId = pcall(QuestDB.sourceItemId, questID)
+    if okSrc and type(srcId) == "number" and srcId > 0 then
+      d.sourceItemId = srcId
+      d.sourceItemName = firstName(ItemDB, srcId)
+    end
+  end
+
+  if QuestDB.requiredSourceItems then
+    local okReq, reqs = pcall(QuestDB.requiredSourceItems, questID)
+    if okReq and type(reqs) == "table" and #reqs > 0 then
+      d.requiredSourceItems = {}
+      for _, reqId in ipairs(reqs) do
+        if type(reqId) == "number" and reqId > 0 and reqId ~= d.sourceItemId then
+          d.requiredSourceItems[#d.requiredSourceItems + 1] = {
+            itemID = reqId,
+            name = firstName(ItemDB, reqId),
+            hint = resolveItemHint(reqId),
+          }
+        end
+      end
+    end
+  end
+
+  if QuestDB.extraObjectives then
+    local okEo, extras = pcall(QuestDB.extraObjectives, questID)
+    if okEo and type(extras) == "table" and #extras > 0 then
+      d.extraHints = {}
+      for _, eo in ipairs(extras) do
+        if type(eo) == "table" and type(eo[3]) == "string" then
+          local clean = eo[3]:gsub("%s+", " "):match("^%s*(.-)%s*$")
+          if clean and clean ~= "" then d.extraHints[#d.extraHints + 1] = clean end
+        end
+      end
+    end
+  end
+
   local okO, ob = pcall(QuestDB.objectives, questID)
   if okO and type(ob) == "table" then
     for _, o in ipairs(ob[1] or {}) do
@@ -1033,48 +1169,7 @@ function B.QuestDetails(questID)
     for _, o in ipairs(ob[3] or {}) do
       local itemID = o[1]
       local name = firstName(ItemDB, itemID)
-      local hint
-
-      local okOD, objs = pcall(ItemDB.objectDrops, itemID)
-      if okOD and type(objs) == "table" then
-        for i, oid in ipairs(objs) do
-          if i > 12 then break end
-          local n = firstName(ObjectDB, oid)
-          if n and n ~= "" then hint = "Loot " .. n; break end
-        end
-      end
-
-      if not hint then
-        local okND, npcs = pcall(ItemDB.npcDrops, itemID)
-        if okND and type(npcs) == "table" then
-          local firstNpc
-          for i, nid in ipairs(npcs) do
-            if i > 20 then break end
-            local n = firstName(NpcDB, nid)
-            if n and n ~= "" then
-              if npcRankTag(nid) == "Boss" then
-                hint = "Kill " .. n
-                break
-              elseif not firstNpc then
-                firstNpc = n
-              end
-            end
-          end
-          if not hint and firstNpc then hint = firstNpc end
-        end
-      end
-
-      if not hint and ItemDB.vendors then
-        local okV, v = pcall(ItemDB.vendors, itemID)
-        if okV and type(v) == "table" and #v > 0 then hint = "Vendor" end
-      end
-
-      if not hint then
-        local t = tradeInfo(itemID)
-        if t and t.ok then hint = t.vendor and "Vendor" or "Auction House" end
-      end
-
-      putHint(d.itemSources, hint, name, o[2])
+      putHint(d.itemSources, resolveItemHint(itemID), name, o[2])
     end
 
     for _, o in ipairs(ob[5] or {}) do

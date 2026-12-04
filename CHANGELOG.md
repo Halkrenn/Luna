@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.9.6-beta
+- Added automatic quest prep, bait, and usable-item guidance using QuestieDB `requiredSourceItems`, `extraObjectives`, `sourceItemId` tooltips, and clean-room `Data/QuestHints.lua` (including *Terror of the Desert Skies* bait hints).
+
 ## 0.9.5-beta
 - Item objectives sold by friendly vendors (such as *Healing Potion* for *Liquid Stone*) now route to the nearest friendly vendor instead of random world-drop chests or mobs.
 - World-drop item objectives now strictly prefer spawns in the quest's own zone first, and objective cache keys include the player's current map so routes stay fresh when traveling.

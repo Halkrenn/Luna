@@ -268,6 +268,39 @@ function API.GetSkills()
   return skills, collapsed
 end
 
+local getItemCountFn = (C_Item and C_Item.GetItemCount) or GetItemCount
+function API.GetItemCount(itemID)
+  if not itemID or not getItemCountFn then return 0 end
+  local ok, n = pcall(getItemCountFn, itemID)
+  n = ok and API.Clean(n) or 0
+  return type(n) == "number" and n or 0
+end
+
+local itemUseCache = {}
+function API.GetItemUseText(itemID)
+  if not itemID then return nil end
+  local cached = itemUseCache[itemID]
+  if cached ~= nil then return cached or nil end
+  if not (C_TooltipInfo and C_TooltipInfo.GetItemByID) then return nil end
+  local ok, info = pcall(C_TooltipInfo.GetItemByID, itemID)
+  if not ok or type(info) ~= "table" or type(info.lines) ~= "table" or #info.lines == 0 then
+    return nil
+  end
+  for _, line in ipairs(info.lines) do
+    local txt = API.Clean(line and line.leftText)
+    if type(txt) == "string" then
+      local useBody = txt:match("^[Uu]se:%s*(.+)$")
+      if useBody and useBody ~= "" then
+        useBody = useBody:gsub("%s+", " "):match("^%s*(.-)%s*$")
+        itemUseCache[itemID] = useBody
+        return useBody
+      end
+    end
+  end
+  itemUseCache[itemID] = false
+  return nil
+end
+
 -- Client build info for /luna debug and /luna errors.
 function API.BuildString()
   local ok, version, build, _, toc = pcall(GetBuildInfo)
