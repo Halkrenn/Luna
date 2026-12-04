@@ -45,17 +45,27 @@ local function placeNative(t)
   return true
 end
 
+local function resolveTarget(step)
+  if not (step and step.target) then return nil end
+  if Luna.Locate and Luna.Locate.ResolveEntrance then
+    local ent = Luna.Locate.ResolveEntrance(step.target, step)
+    if ent then return ent end
+  end
+  return step.target
+end
+
 -- Points the arrow at a step. Returns true on success.
 function N.PointTo(step)
   if not step then return false end
   if Luna.inCombat then return false end
-  local t, q = step.target, step.quest
+  local t, q = resolveTarget(step), step.quest
 
   if t then
     if N.HasWaypointUI() then
       -- WaypointUI returns the new waypoint, or nothing if it couldn't place one.
+      local label = t.isEntrance and ("Enter: " .. (t.entranceName or "cave")) or q.title
       local ok, res = pcall(WaypointUIAPI.Navigation.NewUserNavigation, {
-        name = q.title, mapID = t.mapID, x = t.x * 100, y = t.y * 100,
+        name = label, mapID = t.mapID, x = t.x * 100, y = t.y * 100,
       })
       if ok and res then return true end
       if not ok then Luna.LogError("WaypointUI", res) end
@@ -67,8 +77,8 @@ function N.PointTo(step)
     end
   end
 
-  -- No coordinates: let the game track the quest itself.
-  if q and q.questID and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
+  -- No coordinates: let the game track the quest itself (except unaccepted bag-starter items).
+  if step.kind ~= "use_item" and q and q.questID and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
     local ok = pcall(C_SuperTrack.SetSuperTrackedQuestID, q.questID)
     if ok then return true end
   end
@@ -129,9 +139,11 @@ function N.OnStepsUpdated()
   if not N.following or Luna.inCombat then return end
   local top = Luna.state.steps and Luna.state.steps[1]
   if not top then return end
-  local id, w = stepId(top), worldOf(top.target)
+  local navT = resolveTarget(top)
+  local id = stepId(top) .. ((navT and navT.isEntrance) and ":ent" or "")
+  local w = worldOf(navT)
 
-  if not top.target and not (top.quest and top.quest.questID) then
+  if not navT and (top.kind == "use_item" or not (top.quest and top.quest.questID)) then
     if last.id ~= id then
       N.Clear()
       last = { id = id, world = nil, arrived = false, time = GetTime(), noPin = true }

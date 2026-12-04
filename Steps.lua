@@ -110,6 +110,22 @@ function S.ClearSticky() lastStepKey = nil end
 function S.IsSessionSkipped(questID) return questID and sessionSkip[questID] or false end
 function S.CanGoBack() return #skipStack > 0 end
 
+-- Returns a skip reason for curated tedious dead-end quests in Speed/Balanced mode,
+-- but never skips if the quest unlocks any follow-up, class quest, or dungeon chain.
+function S.TediousSkipReason(questID, title, isClass, dungeonChain)
+  if (Luna.db and Luna.db.questStyle) == "Every Quest" or isClass or dungeonChain then return nil end
+  local tedious = Luna.Data and Luna.Data.TediousQuests
+  local tediousTitles = Luna.Data and Luna.Data.TediousQuestTitles
+  local why = (questID and tedious and tedious[questID])
+    or (type(title) == "string" and tediousTitles and tediousTitles[title:lower()])
+  if not why then return nil end
+  if questID then
+    if Luna.Questie and Luna.Questie.HasFollowUp and Luna.Questie.HasFollowUp(questID) then return nil end
+    if Luna.DataStore and Luna.DataStore.NextInChain and Luna.DataStore.NextInChain(questID) then return nil end
+  end
+  return "tedious side quest (" .. why .. ") - switch to Slow to include"
+end
+
 -- Skip the current first step. permanent = true also adds it to /luna skip's list.
 function S.SkipCurrent(permanent)
   local top = Luna.state.steps and Luna.state.steps[1]
@@ -832,24 +848,33 @@ function S.Compute()
         local color = Luna.PlanColor(a.level)
         local dChain = a.dungeonChain
         local isWanted = type(a.title) == "string" and a.title:lower():match("^wanted[:%s]") ~= nil
-        local isPriority = (prioClass and a.isClass) or dChain
-        -- Prioritized class quests and dungeon chains are included in all pacing modes.
-        local wanted = isPriority and color ~= "orange" and color ~= "red"
-        if not wanted then
-          if style == "Fastest" then
-            wanted = (color == "yellow")
-          elseif style == "Balanced" then
-            wanted = (color == "yellow" or color == "green")
-          else
-            wanted = (color == "yellow" or color == "green" or color == "grey")
+        local tediousWhy = S.TediousSkipReason(a.questID, a.title, a.isClass, dChain)
+        local t
+        if tediousWhy then
+          skipped[#skipped + 1] = {
+            quest = { title = a.title, questID = a.questID, level = a.level, zone = a.zone },
+            reason = tediousWhy,
+          }
+        else
+          local isPriority = (prioClass and a.isClass) or dChain
+          -- Prioritized class quests and dungeon chains are included in all pacing modes.
+          local wanted = isPriority and color ~= "orange" and color ~= "red"
+          if not wanted then
+            if style == "Fastest" then
+              wanted = (color == "yellow")
+            elseif style == "Balanced" then
+              wanted = (color == "yellow" or color == "green")
+            else
+              wanted = (color == "yellow" or color == "green" or color == "grey")
+            end
           end
+          if not wanted and isWanted and color ~= "red" and (color ~= "grey" or style == "Every Quest") then
+            wanted = true -- always grab Wanted Board quests in town (yellow/green/orange)
+          end
+          t = wanted and ((Luna.Questie and Luna.Questie.LocateStarter and Luna.Questie.LocateStarter(a.questID))
+            or (Luna.DataStore and Luna.DataStore.LocateStarter and Luna.DataStore.LocateStarter(a.questID))
+            or a.target)
         end
-        if not wanted and isWanted and color ~= "red" and (color ~= "grey" or style == "Every Quest") then
-          wanted = true -- always grab Wanted Board quests in town (yellow/green/orange)
-        end
-        local t = wanted and ((Luna.Questie and Luna.Questie.LocateStarter and Luna.Questie.LocateStarter(a.questID))
-          or (Luna.DataStore and Luna.DataStore.LocateStarter and Luna.DataStore.LocateStarter(a.questID))
-          or a.target)
         if t and not isLocal(t) then
           if prioClass and a.isClass then
             -- a class quest giver in another zone (often a capital city):
@@ -945,21 +970,15 @@ function S.Compute()
       for _, p in ipairs(pickups) do
         if (prioClass and p.quest.isClass) or p.quest.dungeonChain or p.isDungeonPickup or p.isWanted then
           filtered[#filtered + 1] = p
-        elseif nearAnyPoint(p.world, baseAnchors, S.SPEED_CLUSTER_YARDS)
-            or nearAnyPoint(p._objWorld, baseAnchors, S.SPEED_CLUSTER_YARDS) then
+        elseif nearAnyPoint(p.world, baseAnchors, S.SPEED_CLUSTER_YARDS) then
           filtered[#filtered + 1] = p
-        else
+        elseif p.world then
           local clustered = false
           for _, q in ipairs(pickups) do
-            if q ~= p then
-              local qPts = {}
-              if q.world then qPts[#qPts + 1] = q.world end
-              if q._objWorld then qPts[#qPts + 1] = q._objWorld end
-              if nearAnyPoint(p.world, qPts, S.SPEED_CLUSTER_YARDS)
-                  or nearAnyPoint(p._objWorld, qPts, S.SPEED_CLUSTER_YARDS) then
-                clustered = true
-                break
-              end
+            if q ~= p and q.world and q.world.continent == p.world.continent
+               and dist(p.world, q.world) <= S.SPEED_CLUSTER_YARDS then
+              clustered = true
+              break
             end
           end
           if clustered then filtered[#filtered + 1] = p end
@@ -1287,18 +1306,45 @@ function S.ProgressLines(step, maxLines)
   local details = qid and Luna.Questie and Luna.Questie.QuestDetails and Luna.Questie.QuestDetails(qid) or nil
 
   if step.kind == "turnin" or step.kind == "turnin_later" then
+    local out = {}
     if details and details.finisher then
-      return { "|cff88dd88Turn in:|r " .. details.finisher }
+      out[#out + 1] = "|cff88dd88Turn in:|r " .. details.finisher
     end
-    return {}
+    if step.kind == "turnin" and qid and Luna.Questie and Luna.Questie.SameNpcFollowUps and #out < cap then
+      local ups = Luna.Questie.SameNpcFollowUps(qid)
+      if ups and #ups > 0 then
+        local extra = #ups > 1 and (" (+" .. (#ups - 1) .. " more)") or ""
+        out[#out + 1] = "|cff66ccffFollow-up here:|r " .. (ups[1].title or "?") .. extra
+      end
+    end
+    if #out < cap and step.target and Luna.Locate then
+      local ent = Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(step.target, step)
+      if ent then
+        out[#out + 1] = "|cff66ccffEnter " .. (ent.entranceKind or "cave") .. ":|r " .. (ent.entranceName or "entrance")
+      elseif Luna.Locate.CaveHint then
+        local hint = Luna.Locate.CaveHint(step, step.target)
+        if hint then out[#out + 1] = "|cff66ccff" .. hint .. "|r" end
+      end
+    end
+    return out
   end
 
   if step.kind == "pickup" then
+    local out = {}
     if details and details.starter then
       local verb = details.starterIsObject and "Check:" or "Talk to:"
-      return { "|cff88ccff" .. verb .. "|r " .. details.starter }
+      out[#out + 1] = "|cff88ccff" .. verb .. "|r " .. details.starter
     end
-    return {}
+    if #out < cap and step.target and Luna.Locate then
+      local ent = Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(step.target, step)
+      if ent then
+        out[#out + 1] = "|cff66ccffEnter " .. (ent.entranceKind or "cave") .. ":|r " .. (ent.entranceName or "entrance")
+      elseif Luna.Locate.CaveHint then
+        local hint = Luna.Locate.CaveHint(step, step.target)
+        if hint then out[#out + 1] = "|cff66ccff" .. hint .. "|r" end
+      end
+    end
+    return out
   end
 
   if step.kind ~= "objective" or not (Luna.API and Luna.API.GetQuestObjectives) then return {} end
@@ -1306,6 +1352,20 @@ function S.ProgressLines(step, maxLines)
   local members = step.members or { step }
   local multi = #members > 1
   local out = {}
+
+  if step.target and Luna.Locate then
+    local ent = Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(step.target, step)
+    if ent then
+      out[#out + 1] = "|cff66ccffEnter " .. (ent.entranceKind or "cave") .. ":|r " .. (ent.entranceName or "entrance")
+      if #out >= cap then return out end
+    elseif Luna.Locate.CaveHint then
+      local hint = Luna.Locate.CaveHint(step, step.target)
+      if hint then
+        out[#out + 1] = "|cff66ccff" .. hint .. "|r"
+        if #out >= cap then return out end
+      end
+    end
+  end
 
   for _, m in ipairs(members) do
     local mqid = m.quest and m.quest.questID

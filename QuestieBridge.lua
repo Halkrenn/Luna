@@ -1648,17 +1648,43 @@ function B.OnQuestNpc(event)
   for _, q in ipairs((Luna.state.quests and Luna.state.quests.list) or {}) do
     if q.questID then inLog[q.questID] = true end
   end
-  local removed = {}
+  local removed, haveAvail = {}, {}
   for _, a in ipairs(B.available) do
+    if a.questID then haveAvail[a.questID] = true end
     local givers = a.ids and (isObj and a.ids.objs or a.ids.npcs)
     if givers and givers[id] and not inLog[a.questID] and not offered[a.questID] and not B.notOffered[a.questID] then
       B.notOffered[a.questID] = true
       removed[#removed + 1] = a.title
     end
   end
+  for _, a in ipairs(B.dungeonAvailable) do
+    if a.questID then haveAvail[a.questID] = true end
+  end
+  local added = false
+  if B.EvalPickup and B.BuildScanContext then
+    local ctx
+    for qid in pairs(offered) do
+      if not inLog[qid] and not haveAvail[qid] then
+        B.notOffered[qid] = nil
+        local okE, exists = pcall(QuestDB.Exists, qid)
+        if okE and exists then
+          ctx = ctx or B.BuildScanContext()
+          local info, isDungeon = B.EvalPickup(qid, ctx)
+          if info then
+            if isDungeon then B.dungeonAvailable[#B.dungeonAvailable + 1] = info
+            else B.available[#B.available + 1] = info end
+            haveAvail[qid] = true
+            added = true
+          end
+        end
+      end
+    end
+  end
   if #removed > 0 then
     Luna.Print("Not offered here right now, taken off your route: " .. table.concat(removed, ", "))
     Luna.RequestRefresh("not offered")
+  elseif added then
+    Luna.RequestRefresh("npc offer")
   end
 end
 
@@ -1881,32 +1907,86 @@ local function pickupZoneName(zs, points)
   return bestName or Luna.Locate.MapName(points and points[1] and points[1].mapID)
 end
 
-function B.Scan()
-  if not B.ready then return end
-  if B.scanning then rescanQueued = true; return end
-  if not B.dungeonChainsReady then
-    buildDungeonChains(function() B.Scan() end)
-    return
+B.followUpsByPre = {}
+
+local function knowsSpell(spellID)
+  if IsPlayerSpell then
+    local ok, res = pcall(IsPlayerSpell, spellID)
+    if ok then return API.Clean(res) and true or false end
   end
-  local c = Luna.state.char
+  if IsSpellKnown then
+    local ok, res = pcall(IsSpellKnown, spellID)
+    if ok then return API.Clean(res) and true or false end
+  end
+  return nil
+end
+
+local function nonEmptyList(fn, arg)
+  if not fn then return false end
+  local ok, t = pcall(fn, arg)
+  return ok and type(t) == "table" and #t > 0
+end
+
+local function hasUnobtainablePickupItem(id, doneOrInLog)
+  local getItemCount = (C_Item and C_Item.GetItemCount) or GetItemCount
+  local ob = Q("objectives", id)
+  local items = type(ob) == "table" and ob[3]
+  if type(items) ~= "table" or #items == 0 then return false end
+  local ot = Q("objectivesText", id)
+  local hasText = type(ot) == "table" and type(ot[1]) == "string" and ot[1] ~= ""
+  for _, o in ipairs(items) do
+    local itemID = type(o) == "table" and o[1]
+    if type(itemID) == "number" then
+      local count = 0
+      if getItemCount then
+        local okC, n = pcall(getItemCount, itemID)
+        if okC then count = API.Clean(n) or 0 end
+      end
+      if count == 0
+        and not nonEmptyList(ItemDB.npcDrops, itemID)
+        and not nonEmptyList(ItemDB.objectDrops, itemID)
+        and not nonEmptyList(ItemDB.vendors, itemID)
+      then
+        local okR, rewardsFrom = pcall(ItemDB.questRewards, itemID)
+        if okR and type(rewardsFrom) == "table" and #rewardsFrom > 0 then
+          local anySource = false
+          for _, qid in ipairs(rewardsFrom) do
+            if doneOrInLog(qid) then anySource = true; break end
+          end
+          if not anySource or not hasText then return true end
+        end
+      end
+    end
+  end
+  return false
+end
+
+local function buildScanContext()
+  local c = Luna.state.char or {}
   local level = c.level or 1
   local _, _, raceID = UnitRace("player")
   local myRace = raceID and LibQuestieDB.Enum.raceMaskById and LibQuestieDB.Enum.raceMaskById[raceID]
   local myClass = c.classFile and LibQuestieDB.Enum.classKeys and LibQuestieDB.Enum.classKeys[c.classFile]
-  local green = API.GetQuestGreenRange()
-
   local inLog = {}
-  for _, q in ipairs(Luna.state.quests.list or {}) do if q.questID then inLog[q.questID] = true end end
+  for _, q in ipairs((Luna.state.quests and Luna.state.quests.list) or {}) do
+    if q.questID then inLog[q.questID] = true end
+  end
+  return {
+    level = level,
+    myRace = myRace,
+    myClass = myClass,
+    green = API.GetQuestGreenRange(),
+    inLog = inLog,
+    doneNames = nil,
+    wantGrey = Luna.db and Luna.db.questStyle == "Every Quest",
+  }
+end
+B.BuildScanContext = buildScanContext
 
-  local okIds, ids = pcall(QuestDB.GetAllIds)
-  if not okIds or type(ids) ~= "table" then return end
-  loadCompleted()
-
-  -- Names of quests you've done or have: class quests often exist in one
-  -- copy per race (Call of Earth for dwarves, draenei, tauren...). Finished
-  -- one = you have the reward (the totem), so the other copies don't count.
+local function getDoneNames(ctx)
+  if ctx.doneNames then return ctx.doneNames end
   local doneNames = {}
-  for _, q in ipairs(Luna.state.quests.list or {}) do
+  for _, q in ipairs((Luna.state.quests and Luna.state.quests.list) or {}) do
     if q.title then doneNames[q.title:lower()] = true end
   end
   if completedSet then
@@ -1915,202 +1995,305 @@ function B.Scan()
       if type(n) == "string" then doneNames[n:lower()] = true end
     end
   end
+  ctx.doneNames = doneNames
+  return doneNames
+end
 
-  B.scanning = true
-  local results, dungeonResults, zoneBuyResults, dropResults, i = {}, {}, {}, {}, 1
-
-  local function knowsSpell(spellID)
-    if IsPlayerSpell then
-      local ok, res = pcall(IsPlayerSpell, spellID)
-      if ok then return API.Clean(res) and true or false end
-    end
-    if IsSpellKnown then
-      local ok, res = pcall(IsSpellKnown, spellID)
-      if ok then return API.Clean(res) and true or false end
-    end
-    return nil
+local function evalPickup(id, ctx, opts)
+  local inLog = ctx.inLog
+  if inLog[id] then return nil end
+  local extra = opts and opts.extraCompleted
+  local function done(qid)
+    return qid and (isCompleted(qid) or (extra and extra[qid])) or false
   end
-
   local function doneOrInLog(qid)
-    return qid and (inLog[qid] or isCompleted(qid)) or false
+    return qid and (inLog[qid] or done(qid)) or false
+  end
+  local function anyDone(list)
+    for _, pid in ipairs(list or {}) do if done(pid) then return true end end
+    return false
+  end
+  local function allDone(list)
+    for _, pid in ipairs(list or {}) do if not done(pid) then return false end end
+    return true
   end
 
-  local getItemCount = (C_Item and C_Item.GetItemCount) or GetItemCount
-  local function nonEmptyList(fn, arg)
-    if not fn then return false end
-    local ok, t = pcall(fn, arg)
-    return ok and type(t) == "table" and #t > 0
+  local level = ctx.level
+  local req = Q("requiredLevel", id) or 1
+  if req > level then return nil end
+  local ql = Q("questLevel", id)
+  if not ql or ql <= 0 then ql = req end
+  local rc = Q("requiredClasses", id)
+  if ctx.myClass and rc and rc ~= 0 and bit.band(rc, ctx.myClass) == 0 then return nil end
+  local isClass = rc and rc ~= 0 -- class quest pickup
+  if isClass then
+    local pg, ps = Q("preQuestGroup", id), Q("preQuestSingle", id)
+    local starts = not (type(pg) == "table" and #pg > 0) and not (type(ps) == "table" and #ps > 0)
+    local n = starts and Q("name", id)
+    if type(n) == "string" and getDoneNames(ctx)[n:lower()] then return nil end
   end
+  local dChain = B.LeadsToDungeon(id, level)
+  local diff = ql - level
+  local tooHighForPickup = diff > 4
+  if diff > 5 or (diff < -ctx.green and not dChain and not isClass and not ctx.wantGrey) then return nil end
+  local maxL = Q("requiredMaxLevel", id)
+  if maxL and maxL > 0 and level > maxL then return nil end
+  local rr = Q("requiredRaces", id)
+  if ctx.myRace and rr and rr ~= 0 and bit.band(rr, ctx.myRace) == 0 then return nil end
+  local skill = Q("requiredSkill", id)
+  if type(skill) == "table" and skill[1] and skill[1] ~= 0 then return nil end
+  local rep = Q("requiredMinRep", id)
+  if type(rep) == "table" and rep[1] and rep[1] ~= 0 then return nil end
+  local zs = Q("zoneOrSort", id)
+  if zs and B.skipSorts[zs] then return nil end
+  local flags = Q("questFlags", id)
+  if flags and B.skipFlagMask ~= 0 and bit.band(flags, B.skipFlagMask) ~= 0 then return nil end
+  local sf = Q("specialFlags", id)
+  if sf and B.repeatableFlag ~= 0 and bit.band(sf, B.repeatableFlag) ~= 0 then return nil end
+  if done(id) then return nil end
+  for _, exId in ipairs(Q("exclusiveTo", id) or {}) do
+    if doneOrInLog(exId) then return nil end
+  end
+  local nq = Q("nextQuestInChain", id)
+  if type(nq) == "number" and nq > 0 and doneOrInLog(nq) then return nil end
+  local bc = Q("breadcrumbForQuestId", id)
+  if type(bc) == "number" and bc > 0 and doneOrInLog(bc) then return nil end
+  local au = Q("availableUntilCompleted", id)
+  if type(au) == "number" and au > 0 and done(au) then return nil end
+  local dbq = Q("disabledByQuest", id)
+  if type(dbq) == "number" and dbq > 0 and inLog[dbq] then return nil end
 
-  -- Secret/reward-gated pickups (e.g. Forever's "An Apple Treat") ask for an
-  -- item with no NPC drops, object drops, or vendors - only obtainable as a
-  -- quest reward from another quest (or lacking normal quest text). Skip until
-  -- the player holds the item or has completed the granting quest.
-  local function hasUnobtainablePickupItem(id)
-    local ob = Q("objectives", id)
-    local items = type(ob) == "table" and ob[3]
-    if type(items) ~= "table" or #items == 0 then return false end
-    local ot = Q("objectivesText", id)
-    local hasText = type(ot) == "table" and type(ot[1]) == "string" and ot[1] ~= ""
-    for _, o in ipairs(items) do
-      local itemID = type(o) == "table" and o[1]
-      if type(itemID) == "number" then
-        local count = 0
-        if getItemCount then
-          local okC, n = pcall(getItemCount, itemID)
-          if okC then count = API.Clean(n) or 0 end
-        end
-        if count == 0
-          and not nonEmptyList(ItemDB.npcDrops, itemID)
-          and not nonEmptyList(ItemDB.objectDrops, itemID)
-          and not nonEmptyList(ItemDB.vendors, itemID)
-        then
-          local okR, rewardsFrom = pcall(ItemDB.questRewards, itemID)
-          if okR and type(rewardsFrom) == "table" and #rewardsFrom > 0 then
-            local anySource = false
-            for _, qid in ipairs(rewardsFrom) do
-              if doneOrInLog(qid) then anySource = true; break end
-            end
-            if not anySource or not hasText then return true end
+  local single = Q("preQuestSingle", id)
+  local group = Q("preQuestGroup", id)
+  local prereqsOk = allDone(group) and (not single or #single == 0 or anyDone(single))
+  local entry = cached("start", id, starterPoints)
+  if not entry then
+    local dropResults = opts and opts.dropResults
+    if dropResults and not tooHighForPickup and prereqsOk and not (zs and B.dungeonAreas[zs]) then
+      local sb = Q("startedBy", id)
+      local itemId = type(sb) == "table" and type(sb[3]) == "table" and sb[3][1]
+      if type(itemId) == "number" and itemId > 0 then
+        local okN, npcs = pcall(ItemDB.npcDrops, itemId)
+        local okO, objs = pcall(ItemDB.objectDrops, itemId)
+        npcs = okN and type(npcs) == "table" and npcs or {}
+        objs = okO and type(objs) == "table" and objs or {}
+        if #npcs <= 25 and (#npcs > 0 or #objs > 0) then
+          local pts, dropperName = {}, nil
+          for k = 1, math.min(#npcs, 12) do
+            addNpc(pts, npcs[k], false, false)
+            dropperName = dropperName or firstName(NpcDB, npcs[k])
+            if #pts >= 25 then break end
+          end
+          for k = 1, math.min(#objs, 8) do
+            if #pts >= 25 then break end
+            addObject(pts, objs[k], false)
+            dropperName = dropperName or firstName(ObjectDB, objs[k])
+          end
+          if #pts > 0 then
+            dropResults[#dropResults + 1] = {
+              questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
+              zone = pickupZoneName(zs, pts), itemID = itemId,
+              itemName = firstName(ItemDB, itemId), dropperName = dropperName, points = pts,
+            }
           end
         end
       end
     end
-    return false
+    return nil
+  end
+  if giversMissing(entry.ids) then return nil end
+  if hasUnobtainablePickupItem(id, doneOrInLog) then return nil end
+  local zName = pickupZoneName(zs, entry.points)
+
+  local zoneBuyResults = opts and opts.zoneBuyResults
+  if zoneBuyResults and not (zs and B.dungeonAreas[zs]) and zName and zName ~= "?" then
+    local ob = Q("objectives", id)
+    if type(ob) == "table" and type(ob[3]) == "table" and #ob[3] > 0 then
+      local zk = zName:lower()
+      zoneBuyResults[zk] = zoneBuyResults[zk] or {}
+      local bucket = zoneBuyResults[zk]
+      bucket[#bucket + 1] = {
+        questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
+        zone = zName, isChain = not prereqsOk,
+      }
+    end
   end
 
-  local function check(id)
-    if inLog[id] then return end
-    local req = Q("requiredLevel", id) or 1
-    if req > level then return end
-    local ql = Q("questLevel", id)
-    if not ql or ql <= 0 then ql = req end
-    local rc = Q("requiredClasses", id)
-    if myClass and rc and rc ~= 0 and bit.band(rc, myClass) == 0 then return end
-    local isClass = rc and rc ~= 0 -- class quest pickup
-    if isClass then
-      -- Only quests that START a chain (no quest needed before them): the
-      -- later steps of a chain often share its name ("Call of Fire" x4) and
-      -- must still come through.
-      local pg, ps = Q("preQuestGroup", id), Q("preQuestSingle", id)
-      local starts = not (type(pg) == "table" and #pg > 0) and not (type(ps) == "table" and #ps > 0)
-      local n = starts and Q("name", id)
-      if type(n) == "string" and doneNames[n:lower()] then return end -- another race's copy of one you did
+  local followUps = opts and opts.followUps
+  if followUps then
+    for _, list in ipairs({ single, group }) do
+      if type(list) == "table" then
+        for _, pid in ipairs(list) do
+          if type(pid) == "number" and pid > 0 then
+            local b = followUps[pid]
+            if not b then b = {}; followUps[pid] = b end
+            b[id] = true
+          end
+        end
+      end
     end
-    local dChain = B.LeadsToDungeon(id, level)
-    local diff = ql - level
-    local tooHighForPickup = diff > 4
-    local wantGrey = Luna.db and Luna.db.questStyle == "Every Quest"
-    if diff > 5 or (diff < -green and not dChain and not isClass and not wantGrey) then return end -- keep class quests & dungeon chains; keep grey in Slow mode
-    local maxL = Q("requiredMaxLevel", id)
-    if maxL and maxL > 0 and level > maxL then return end
-    local rr = Q("requiredRaces", id)
-    if myRace and rr and rr ~= 0 and bit.band(rr, myRace) == 0 then return end
-    local skill = Q("requiredSkill", id)       -- profession quests: not for leveling
-    if type(skill) == "table" and skill[1] and skill[1] ~= 0 then return end
-    local rep = Q("requiredMinRep", id)        -- reputation-gated: can't check cheaply
-    if type(rep) == "table" and rep[1] and rep[1] ~= 0 then return end
-    local zs = Q("zoneOrSort", id)
-    if zs and B.skipSorts[zs] then return end       -- holiday / event / profession quest
-    local flags = Q("questFlags", id)
-    if flags and B.skipFlagMask ~= 0 and bit.band(flags, B.skipFlagMask) ~= 0 then return end -- daily/weekly/raid
-    local sf = Q("specialFlags", id)
-    if sf and B.repeatableFlag ~= 0 and bit.band(sf, B.repeatableFlag) ~= 0 then return end   -- repeatable
-    if isCompleted(id) then return end
-    for _, exId in ipairs(Q("exclusiveTo", id) or {}) do
-      if doneOrInLog(exId) then return end
-    end
-    local nq = Q("nextQuestInChain", id)
-    if type(nq) == "number" and nq > 0 and doneOrInLog(nq) then return end
-    local bc = Q("breadcrumbForQuestId", id)
-    if type(bc) == "number" and bc > 0 and doneOrInLog(bc) then return end
-    local au = Q("availableUntilCompleted", id)
-    if type(au) == "number" and au > 0 and isCompleted(au) then return end
-    local dbq = Q("disabledByQuest", id)
-    if type(dbq) == "number" and dbq > 0 and inLog[dbq] then return end
+  end
 
-    local single = Q("preQuestSingle", id)
-    local prereqsOk = allCompleted(Q("preQuestGroup", id)) and (not single or #single == 0 or anyCompleted(single))
-    local entry = cached("start", id, starterPoints)
-    if not entry then
-      -- No NPC/object giver: check if dropped by focused mobs/objects (startedBy[3]).
-      if not tooHighForPickup and prereqsOk and not (zs and B.dungeonAreas[zs]) then
-        local sb = Q("startedBy", id)
-        local itemId = type(sb) == "table" and type(sb[3]) == "table" and sb[3][1]
-        if type(itemId) == "number" and itemId > 0 then
-          local okN, npcs = pcall(ItemDB.npcDrops, itemId)
-          local okO, objs = pcall(ItemDB.objectDrops, itemId)
-          npcs = okN and type(npcs) == "table" and npcs or {}
-          objs = okO and type(objs) == "table" and objs or {}
-          if #npcs <= 25 and (#npcs > 0 or #objs > 0) then
-            local pts, dropperName = {}, nil
-            for k = 1, math.min(#npcs, 12) do
-              addNpc(pts, npcs[k], false, false)
-              dropperName = dropperName or firstName(NpcDB, npcs[k])
-              if #pts >= 25 then break end
-            end
-            for k = 1, math.min(#objs, 8) do
-              if #pts >= 25 then break end
-              addObject(pts, objs[k], false)
-              dropperName = dropperName or firstName(ObjectDB, objs[k])
-            end
-            if #pts > 0 then
-              dropResults[#dropResults + 1] = {
-                questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
-                zone = pickupZoneName(zs, pts), itemID = itemId,
-                itemName = firstName(ItemDB, itemId), dropperName = dropperName, points = pts,
+  if tooHighForPickup or not prereqsOk then return nil end
+  local asw = Q("availableStartingWith", id)
+  if type(asw) == "number" and asw > 0 and not doneOrInLog(asw) then return nil end
+  local pq = Q("parentQuest", id)
+  if type(pq) == "number" and pq > 0 and not inLog[pq] then return nil end
+  local rs = Q("requiredSpell", id)
+  if type(rs) == "number" and rs ~= 0 then
+    local known = knowsSpell(math.abs(rs))
+    if known ~= nil and ((rs > 0 and not known) or (rs < 0 and known)) then return nil end
+  end
+  local info = {
+    questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
+    zone = zName,
+    ids = entry.ids,
+    isClass = isClass or nil,
+    dungeonChain = dChain or nil,
+  }
+  if zs and B.dungeonAreas[zs] then
+    info.dungeon = B.dungeonAreas[zs]
+    return info, true
+  end
+  return info, false
+end
+B.EvalPickup = evalPickup
+
+-- Immediately unlocks follow-up quests when a quest is turned in (without waiting for the full scan).
+function B.OnQuestTurnedIn(turnedInID)
+  if not B.ready or not turnedInID then return end
+  if completedSet then completedSet[turnedInID] = true end
+  local candidates = {}
+  local nq = Q("nextQuestInChain", turnedInID)
+  if type(nq) == "number" and nq > 0 then candidates[nq] = true end
+  local byPre = B.followUpsByPre[turnedInID]
+  if byPre then
+    for cid in pairs(byPre) do candidates[cid] = true end
+  end
+  if not next(candidates) then return end
+
+  local seen = {}
+  for _, a in ipairs(B.available) do if a.questID then seen[a.questID] = true end end
+  for _, a in ipairs(B.dungeonAvailable) do if a.questID then seen[a.questID] = true end end
+  local ctx = buildScanContext()
+  local opts = { extraCompleted = { [turnedInID] = true } }
+  for cid in pairs(candidates) do
+    if not seen[cid] then
+      B.notOffered[cid] = nil
+      local okE, exists = pcall(QuestDB.Exists, cid)
+      if okE and exists then
+        local info, isDungeon = evalPickup(cid, ctx, opts)
+        if info then
+          if isDungeon then B.dungeonAvailable[#B.dungeonAvailable + 1] = info
+          else B.available[#B.available + 1] = info end
+        end
+      end
+    end
+  end
+end
+
+-- True when QuestieDB says `questID` unlocks any follow-up or leads to a dungeon chain.
+function B.HasFollowUp(questID)
+  if not B.ready or not questID then return false end
+  local nq = Q("nextQuestInChain", questID)
+  if type(nq) == "number" and nq > 0 then return true end
+  local byPre = B.followUpsByPre[questID]
+  if byPre and next(byPre) ~= nil then return true end
+  local ch = Q("childQuests", questID)
+  if type(ch) == "table" and #ch > 0 then return true end
+  if B.LeadsToDungeon and B.LeadsToDungeon(questID) then return true end
+  return false
+end
+
+-- Returns sorted wanted follow-up quests offered by the same NPC where `questID` is turned in.
+function B.SameNpcFollowUps(questID)
+  if not B.ready or not questID then return nil end
+  local okF, fb = pcall(QuestDB.finishedBy, questID)
+  if not okF or type(fb) ~= "table" or type(fb[1]) ~= "table" or #fb[1] == 0 then return nil end
+  local npcSet = {}
+  for _, npc in ipairs(fb[1]) do npcSet[npc] = true end
+
+  local candidates = {}
+  local nq = Q("nextQuestInChain", questID)
+  if type(nq) == "number" and nq > 0 then candidates[nq] = true end
+  local byPre = B.followUpsByPre[questID]
+  if byPre then
+    for cid in pairs(byPre) do candidates[cid] = true end
+  end
+  if not next(candidates) then return nil end
+
+  local style = (Luna.db and Luna.db.questStyle) or "Balanced"
+  local prioClass = not (Luna.db and Luna.db.prioritizeClassQuests == false)
+  local ctx = buildScanContext()
+  local opts = { extraCompleted = { [questID] = true } }
+  local out = {}
+  for cid in pairs(candidates) do
+    if not B.IsBlocked(cid) and not (Luna.Steps and Luna.Steps.IsSessionSkipped and Luna.Steps.IsSessionSkipped(cid)) then
+      local okE, exists = pcall(QuestDB.Exists, cid)
+      if okE and exists then
+        local info = evalPickup(cid, ctx, opts)
+        if info and info.ids and info.ids.npcs then
+          local sameNpc = false
+          for npc in pairs(info.ids.npcs) do
+            if npcSet[npc] then sameNpc = true; break end
+          end
+          if sameNpc then
+            local color = Luna.PlanColor(info.level)
+            local isPriority = (prioClass and info.isClass) or info.dungeonChain
+            local wanted = (isPriority and color ~= "orange" and color ~= "red")
+              or (style == "Fastest" and color == "yellow")
+              or (style == "Balanced" and (color == "yellow" or color == "green"))
+              or (style == "Every Quest" and (color == "yellow" or color == "green" or color == "grey"))
+            if wanted then
+              local score = (prioClass and info.isClass and 50)
+                or (info.dungeonChain and 40)
+                or (color == "yellow" and 30)
+                or (color == "green" and 20)
+                or 10
+              out[#out + 1] = {
+                questID = cid, title = info.title, level = info.level,
+                isClass = info.isClass, dungeonChain = info.dungeonChain, _score = score,
               }
             end
           end
         end
       end
-      return
-    end -- no friendly quest giver we can locate
-    if giversMissing(entry.ids) then return end -- you found the giver wasn't there
-    if hasUnobtainablePickupItem(id) then return end -- reward-only/secret prerequisite item
-    local zName = pickupZoneName(zs, entry.points)
-
-    if not (zs and B.dungeonAreas[zs]) and zName and zName ~= "?" then
-      local ob = Q("objectives", id)
-      if type(ob) == "table" and type(ob[3]) == "table" and #ob[3] > 0 then
-        local zk = zName:lower()
-        zoneBuyResults[zk] = zoneBuyResults[zk] or {}
-        local bucket = zoneBuyResults[zk]
-        bucket[#bucket + 1] = {
-          questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
-          zone = zName, isChain = not prereqsOk,
-        }
-      end
-    end
-
-    if tooHighForPickup or not prereqsOk then return end
-    local asw = Q("availableStartingWith", id)
-    if type(asw) == "number" and asw > 0 and not doneOrInLog(asw) then return end
-    local pq = Q("parentQuest", id)
-    if type(pq) == "number" and pq > 0 and not inLog[pq] then return end
-    local rs = Q("requiredSpell", id)
-    if type(rs) == "number" and rs ~= 0 then
-      local known = knowsSpell(math.abs(rs))
-      if known ~= nil and ((rs > 0 and not known) or (rs < 0 and known)) then return end
-    end
-    local info = {
-      questID = id, level = ql, title = Q("name", id) or ("Quest " .. id),
-      zone = zName,                                       -- used by the zone ranking
-      ids = entry.ids,                                    -- who gives it (checked at the NPC)
-      isClass = isClass or nil,                           -- class quest (Steps: always wanted)
-      dungeonChain = dChain or nil,                       -- leads to a non-grey dungeon quest
-    }
-    if zs and B.dungeonAreas[zs] then
-      info.dungeon = B.dungeonAreas[zs]           -- kept apart for dungeon suggestions (Phase 3)
-      dungeonResults[#dungeonResults + 1] = info
-    else
-      results[#results + 1] = info
     end
   end
+  if #out == 0 then return nil end
+  table.sort(out, function(a, b)
+    if a._score ~= b._score then return a._score > b._score end
+    return (a.level or 0) > (b.level or 0)
+  end)
+  return out
+end
+
+function B.Scan()
+  if not B.ready then return end
+  if B.scanning then rescanQueued = true; return end
+  if not B.dungeonChainsReady then
+    buildDungeonChains(function() B.Scan() end)
+    return
+  end
+
+  local okIds, ids = pcall(QuestDB.GetAllIds)
+  if not okIds or type(ids) ~= "table" then return end
+  loadCompleted()
+
+  B.scanning = true
+  local ctx = buildScanContext()
+  local results, dungeonResults, zoneBuyResults, dropResults, followUps, i = {}, {}, {}, {}, {}, 1
+  local opts = { zoneBuyResults = zoneBuyResults, dropResults = dropResults, followUps = followUps }
 
   local function batch()
     local stop = math.min(i + 199, #ids)
-    for k = i, stop do check(ids[k]) end
+    for k = i, stop do
+      local info, isDungeon = evalPickup(ids[k], ctx, opts)
+      if info then
+        if isDungeon then dungeonResults[#dungeonResults + 1] = info
+        else results[#results + 1] = info end
+      end
+    end
     i = stop + 1
     if i <= #ids then
       C_Timer.After(0.02, function()
@@ -2122,6 +2305,7 @@ function B.Scan()
       B.dungeonAvailable = dungeonResults
       B.zoneBuyQuests = zoneBuyResults
       B.itemDropQuests = dropResults
+      B.followUpsByPre = followUps
       Luna.Debug("pickup scan done:", #results, "quests available,", #dungeonResults, "dungeon quests")
       Luna.RequestRefresh("pickup scan")
       C_Timer.After(1, function() Luna.SafeCall("mob levels", B.BuildMobMap) end) -- once per session

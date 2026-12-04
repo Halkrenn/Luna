@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.11-beta
+- Cleaned up the main **Menu** for players (questing actions on top, `Help > Report a bug / feedback...` at the bottom) and tucked diagnostics, tuning, errors, and `LunaDB recorder` into a **`Developer tools...`** submenu behind `/luna dev`.
+- Fixed popup menu text overflow by auto-fitting menu width to the widest item and clamping row labels inside the border.
+- Added dynamic cave/mine entrance routing (`Data/Entrances.lua` + auto-learned `LunaDB.learnedEntrances`) and outdoors `(Inside cave/mine)` hints, keeping Panel, Arrow, and WaypointUI distances in sync.
+- Made follow-up quest detection near-instant after turn-ins and NPC dialogs (pre-indexed chain follow-ups + `0.15 s` turn-in/accept refresh) and added `Follow-up here:` previews on turn-in steps.
+- Added chain-safe skipping of tedious dead-end side quests (such as *Deep Sea Salvage*) in Speed/Balanced mode without ever skipping chains, Slow mode, or already-accepted quests.
+- Improved Speed mode pickup filtering so a lone distant quest giver no longer pulls you away from your current area just because its objective overlaps nearby, and polished in-bag `use_item` quest starter display on the arrow/waypoint.
+- Updated project license to GNU GPL v3.
+
 ## 0.9.10-beta
 - Objective routing now scores multi-camp quests by mob spawn density and open-objective overlap (with per-objective spawn caps) so Luna sends you straight to the densest, highest-overlap camp first.
 - Prevented newly looted in-bag quest starter prompts from logging false route flips in `/luna tuning`, and cleaned up a duplicate `QuestTitle` helper in `QuestieBridge.lua`.

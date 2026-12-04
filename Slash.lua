@@ -360,6 +360,7 @@ function Luna.HandleSlash(msg)
     line("/luna status - what Luna knows about you")
     line("/luna setup - settings")
     line("/luna bug - copy a privacy-safe bug report for GitHub (/luna feedback)")
+    line("/luna dev [on|off] - show/hide developer tools in Menu")
     line("/luna tuning [clear] - view/copy route tuning data")
     line("/luna db [export] - view or export recorded clean-room LunaDB quest data")
     line("/luna debug - debug on/off + diagnostics report")
@@ -520,6 +521,11 @@ function Luna.HandleSlash(msg)
     Luna.PrintStatus()
   elseif cmd == "setup" or cmd == "settings" then
     Luna.Panel.ShowSettings()
+  elseif cmd == "dev" then
+    if rest == "on" then Luna.db.devMode = true
+    elseif rest == "off" then Luna.db.devMode = false
+    else Luna.db.devMode = not Luna.db.devMode end
+    Luna.Print("Developer menu tools: " .. (Luna.db.devMode and "ON" or "OFF"))
   elseif cmd == "debug" then
     Luna.db.debug = not Luna.db.debug
     Luna.Print("Debug messages " .. (Luna.db.debug and "ON" or "OFF"))

@@ -11,7 +11,7 @@
 local ADDON_NAME, Luna = ...
 _G.Luna = Luna -- also reachable in-game with /dump Luna.state (handy for debugging)
 
-Luna.VERSION = "0.9.10-beta"
+Luna.VERSION = "0.9.11-beta"
 Luna.REPO_URL = "https://github.com/Halkrenn/Luna"
 Luna.ISSUES_URL = "https://github.com/Halkrenn/Luna/issues/new"
 
@@ -28,6 +28,7 @@ Luna.DEFAULTS = {
   -- style: nav / chevron / dart / classic, size: 48 / 64 / 84 (see Arrow.lua)
   arrowFrame = { show = true, style = "nav", size = 64, textSize = 100 },
   debug = false,
+  devMode = false,         -- /luna dev: reveals diagnostics, tuning, errors, and LunaDB recorder in Menu
   questStyle = "Balanced", -- Fastest / Balanced / Every Quest (used from Phase 2 on)
   difficulty = "Normal",   -- Relaxed / Normal / Push: plan 2 levels lower / as-is / 2 higher
   autoAccept = false,      -- Phase 3, OFF by default
@@ -130,7 +131,12 @@ end
 -- Refreshing. Many events fire in bursts (QUEST_LOG_UPDATE fires several
 -- times in a row), so we wait 0.75 s and then do ONE refresh. No OnUpdate loop.
 ---------------------------------------------------------------------------
-local refreshPending, refreshReason = false, nil
+local refreshPending, refreshReason, refreshGen, refreshFast = false, nil, 0, false
+local FAST_REASONS = {
+  QUEST_TURNED_IN = true, QUEST_ACCEPTED = true,
+  ["npc offer"] = true, ["not offered"] = true,
+  skip = true, back = true,
+}
 
 function Luna.Refresh(reason)
   Luna.Scan.All()
@@ -153,11 +159,16 @@ function Luna.RequestRefresh(reason)
       and not Luna.Tuning.IsExplicitReason(reason)
     if not keepPrev then refreshReason = reason end
   end
-  if refreshPending then return end
+  local wantFast = FAST_REASONS[reason] == true
+  if refreshPending and not (wantFast and not refreshFast) then return end
   refreshPending = true
-  C_Timer.After(0.75, function()
+  refreshFast = refreshFast or wantFast
+  refreshGen = refreshGen + 1
+  local gen = refreshGen
+  C_Timer.After(wantFast and 0.15 or 0.75, function()
+    if gen ~= refreshGen then return end
     local r = refreshReason
-    refreshPending, refreshReason = false, nil
+    refreshPending, refreshReason, refreshFast = false, nil, false
     if Luna.inCombat then return end
     Luna.SafeCall("Refresh", Luna.Refresh, r)
   end)
@@ -248,6 +259,9 @@ function Luna.OnEvent(event, arg1, arg2)
     if Luna.Panel then Luna.Panel.Update() end
     return
   elseif event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "ZONE_CHANGED_NEW_AREA" then
+    if Luna.Locate and Luna.Locate.OnIndoorsChanged then
+      Luna.SafeCall("indoors", Luna.Locate.OnIndoorsChanged)
+    end
     if UnitOnTaxi and UnitOnTaxi("player") then return end -- PLAYER_CONTROL_GAINED refreshes on landing
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     -- Fires for ANY item in the game; only care if gear scan or shopping list was waiting.
@@ -316,6 +330,9 @@ function Luna.OnEvent(event, arg1, arg2)
     end
     -- Only unlock quests whose prerequisite/chain matches the quest just turned in.
     Luna.Questie.ResetNotOffered(arg1)
+    if Luna.Questie and Luna.Questie.OnQuestTurnedIn then
+      Luna.SafeCall("followup unlock", Luna.Questie.OnQuestTurnedIn, arg1)
+    end
     Luna.Questie.RequestScan()
   elseif event == "QUEST_LOG_UPDATE" then
     if Luna.DataStore then

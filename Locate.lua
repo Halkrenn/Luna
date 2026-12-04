@@ -174,3 +174,135 @@ function Loc.Probe(q)
   parts[#parts + 1] = "questie:" .. fmt(qt) .. (qt and (" (" .. qt.source .. ")") or "")
   return table.concat(parts, " | ")
 end
+
+---------------------------------------------------------------------------
+-- Cave / mine / barrow entrances & indoors hints
+---------------------------------------------------------------------------
+local function findMatchingEntrance(mapID, x, y)
+  local zoneName = Loc.MapName(mapID)
+  local zKey = zoneName and zoneName:lower()
+  local lists = {}
+  if zKey and Luna.Data and Luna.Data.Entrances and Luna.Data.Entrances[zKey] then
+    lists[#lists + 1] = Luna.Data.Entrances[zKey]
+  end
+  if Luna.db and Luna.db.learnedEntrances and Luna.db.learnedEntrances[mapID] then
+    lists[#lists + 1] = Luna.db.learnedEntrances[mapID]
+  end
+  local best, bestD2
+  for _, list in ipairs(lists) do
+    for _, e in ipairs(list) do
+      local r = e.ir or 0.05
+      local dx, dy = x - e.ix, y - e.iy
+      local d2 = dx * dx + dy * dy
+      if d2 <= r * r and (not bestD2 or d2 < bestD2) then
+        best, bestD2 = e, d2
+      end
+    end
+  end
+  return best
+end
+
+-- Returns an entrance target { mapID, x, y, isEntrance, entranceName, entranceKind }
+-- when you are outdoors and the step target lies inside a known cave/mine,
+-- or nil once you're at the mouth (~22 yd), already near quest mobs outdoors, or indoors.
+function Loc.ResolveEntrance(t, step)
+  if not t or not t.mapID or not t.x or not t.y then return nil end
+  if IsIndoors and IsIndoors() then return nil end
+  local e = findMatchingEntrance(t.mapID, t.x, t.y)
+  if not e then return nil end
+  local ent = {
+    mapID = t.mapID, x = e.ex, y = e.ey,
+    isEntrance = true, entranceName = e.name or "Cave", entranceKind = e.kind or "cave",
+  }
+  local pw = Loc.PlayerWorld()
+  if pw then
+    local td = Loc.DistanceFrom(pw, t)
+    if td and td <= 40 then return nil end
+    if type(t.area) == "table" then
+      for _, p in ipairs(t.area) do
+        local ad = Loc.DistanceFrom(pw, p)
+        if ad and ad <= 40 then return nil end
+      end
+    end
+    local d = Loc.DistanceFrom(pw, ent)
+    if d and d <= 22 then return nil end
+  end
+  return ent
+end
+
+local caveHintCache = {}
+local CAVE_PATTERNS = {
+  { pat = "barrow",            label = "Inside barrow den" },
+  { pat = "crypt",             label = "Inside crypt" },
+  { pat = "tomb",              label = "Inside tomb" },
+  { pat = "mine",              label = "Inside mine" },
+  { pat = "grotto",            label = "Inside grotto" },
+  { pat = "cavern",            label = "Inside cavern" },
+  { pat = "tunnel",            label = "Inside tunnel" },
+  { pat = "underground",       label = "Underground" },
+  { pat = "boulderfist hall",  label = "Inside cave (Boulderfist Hall)" },
+  { pat = "cave",              label = "Inside cave" },
+}
+
+-- Keyword-based cave/mine hint for unmapped caves while outdoors.
+function Loc.CaveHint(step, t)
+  if IsIndoors and IsIndoors() then return nil end
+  local q = step and step.quest
+  local qid = q and q.questID
+  if not qid then return nil end
+  if caveHintCache[qid] ~= nil then return caveHintCache[qid] or nil end
+  local chunks = {}
+  if type(q.title) == "string" then chunks[#chunks + 1] = q.title end
+  if Luna.Questie and Luna.Questie.QuestDetails then
+    local d = Luna.Questie.QuestDetails(qid)
+    if d then
+      if type(d.summary) == "string" then chunks[#chunks + 1] = d.summary end
+      for _, h in ipairs(d.extraHints or {}) do chunks[#chunks + 1] = h end
+      for k in pairs(d.objHints or {}) do chunks[#chunks + 1] = k end
+      for k in pairs(d.itemSources or {}) do chunks[#chunks + 1] = k end
+    end
+  end
+  local hay = table.concat(chunks, " "):lower()
+  local found = false
+  for _, rule in ipairs(CAVE_PATTERNS) do
+    if hay:find(rule.pat, 1, true) then
+      found = rule.label
+      break
+    end
+  end
+  caveHintCache[qid] = found
+  return found or nil
+end
+
+local wasIndoors = false
+-- Learns cave entrances automatically when transitioning outdoors -> indoors near a step target.
+function Loc.OnIndoorsChanged()
+  local nowIn = (IsIndoors and IsIndoors()) and true or false
+  local entered = nowIn and not wasIndoors
+  wasIndoors = nowIn
+  if not entered or not Luna.db then return end
+  local step = Luna.state.steps and Luna.state.steps[1]
+  local t = step and step.target
+  if not (step and t and t.mapID and t.x and t.y) then return end
+  if step.kind ~= "objective" and step.kind ~= "turnin" and step.kind ~= "pickup" then return end
+  local loc = API.GetLocation()
+  if not (loc and loc.mapID == t.mapID and loc.x and loc.y) then return end
+  local pw = Loc.PlayerWorld()
+  local d = pw and Loc.DistanceFrom(pw, t)
+  if not d or d < 15 or d > 300 then return end
+  if findMatchingEntrance(t.mapID, t.x, t.y) then return end
+
+  Luna.db.learnedEntrances = Luna.db.learnedEntrances or {}
+  local list = Luna.db.learnedEntrances[loc.mapID]
+  if not list then list = {}; Luna.db.learnedEntrances[loc.mapID] = list end
+  for _, e in ipairs(list) do
+    local dx, dy = loc.x - e.ex, loc.y - e.ey
+    if (dx * dx + dy * dy) <= (0.03 * 0.03) then return end
+  end
+  if #list >= 50 then table.remove(list, 1) end
+  local sub = (GetMinimapZoneText and API.Clean(GetMinimapZoneText())) or "Cave"
+  list[#list + 1] = {
+    name = sub, ex = loc.x, ey = loc.y, ix = t.x, iy = t.y, ir = 0.045, kind = "cave",
+  }
+  Luna.Debug("learned cave entrance:", sub)
+end

@@ -30,6 +30,10 @@ end
 local function wanted(questID, level)
   if questID and Luna.Questie.IsBlocked(questID) then return false end -- you skipped it / NPC check
   if questID and Luna.Steps and Luna.Steps.IsSessionSkipped and Luna.Steps.IsSessionSkipped(questID) then return false end
+  if questID and Luna.Steps and Luna.Steps.TediousSkipReason then
+    local title = Luna.Questie and Luna.Questie.QuestTitle and Luna.Questie.QuestTitle(questID)
+    if Luna.Steps.TediousSkipReason(questID, title) then return false end
+  end
   return not tooHard(level)
 end
 

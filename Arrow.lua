@@ -174,16 +174,23 @@ local function draw(self)
   if not t then
     self.inArea = nil
     self.arrow:Hide(); self.here:Hide()
-    self.dist:SetText(step and step.useHearth and "|cff66ccffuse your Hearthstone|r" or "|cff888888no location|r")
-    self.title:SetText(step and step.text or "|cff888888Nothing to do|r")
+    if step and step.kind == "use_item" then
+      self.dist:SetText("|cff40ff40In your bags|r")
+      self.title:SetText((step.text or "") .. (step.note and ("\n|cffcccccc" .. step.note .. "|r") or ""))
+    else
+      self.dist:SetText(step and step.useHearth and "|cff66ccffuse your Hearthstone|r" or "|cff888888no location|r")
+      self.title:SetText(step and step.text or "|cff888888Nothing to do|r")
+    end
     return
   end
+  local ent = Luna.Locate and Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(t, step)
+  local navT = ent or t
   local me = playerNow()
   local angle, yards
-  if me then angle, yards = direction(me, t) end
+  if me then angle, yards = direction(me, navT) end
   -- Kill/collect steps: you're "in the area" while you're near ANY spawn of the
   -- camp. Once in, you stay in until you're clearly out (no flicker at the edge).
-  local isArea = step.kind == "objective"
+  local isArea = (step.kind == "objective") and not ent
   local stepKey = (step.quest and step.quest.questID or "?") .. step.kind
   if not isArea or not yards then
     self.inArea = nil
@@ -193,6 +200,12 @@ local function draw(self)
     self.inArea = nil
   end
   local title = step.text .. mobText(step, t, self.inArea == stepKey)
+  if ent then
+    title = title .. "\n|cff66ccffEnter " .. (ent.entranceKind or "cave") .. ": " .. (ent.entranceName or "entrance") .. "|r"
+  elseif self.inArea ~= stepKey and Luna.Locate and Luna.Locate.CaveHint then
+    local hint = Luna.Locate.CaveHint(step, t)
+    if hint then title = title .. "\n|cff66ccff(" .. hint .. ")|r" end
+  end
   if isArea and Luna.Steps and Luna.Steps.ProgressLines then
     local prog = Luna.Steps.ProgressLines(step, 2)
     if #prog > 0 then

@@ -10,7 +10,6 @@ ignore:
   - .gitattributes
   - .pkgmeta
   - CHANGELOG.md
-  - LICENSE
   - README.md
   - docs
   - tools

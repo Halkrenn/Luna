@@ -419,7 +419,9 @@ function R.Compute()
     or (Luna.Questie and Luna.Questie.available) or {}
   for _, a in ipairs(avail) do
     -- leave out quests the NPC didn't offer, or that you skipped
-    if not Luna.Questie.IsBlocked(a.questID) and not (Luna.Steps.IsSessionSkipped(a.questID)) then
+    if not Luna.Questie.IsBlocked(a.questID)
+       and not (Luna.Steps and Luna.Steps.IsSessionSkipped and Luna.Steps.IsSessionSkipped(a.questID))
+       and not (Luna.Steps and Luna.Steps.TediousSkipReason and Luna.Steps.TediousSkipReason(a.questID, a.title, a.isClass, a.dungeonChain)) then
       local key = (a.zone or "?"):lower()
       local p = R.pickupsByZone[key] or { good = 0, green = 0 }
       local color = Luna.PlanColor(a.level)

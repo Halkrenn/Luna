@@ -111,7 +111,7 @@ end
 -- choices = { { text = "...", fn = function() end }, { text = "Section", header = true }, ... }
 -- Click a choice, click the same button again, or press Close to close it.
 ---------------------------------------------------------------------------
-local MENU_W, ROW_H = 250, 20
+local MENU_W, MENU_MAX_W, ROW_H = 250, 440, 20
 local menu
 
 -- Reload UI: on this client an addon calling ReloadUI() is BLOCKED
@@ -161,6 +161,9 @@ local function showChoices(anchor, title, choices)
     skin(menu, C.menuBg)
     menu.title = menu:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     menu.title:SetPoint("TOPLEFT", 8, -6)
+    menu.title:SetPoint("TOPRIGHT", -8, -6)
+    menu.title:SetJustifyH("LEFT")
+    menu.title:SetWordWrap(false)
     menu.buttons = {}
     menu:SetScript("OnHide", function() placeReload(nil) end)
   end
@@ -171,21 +174,35 @@ local function showChoices(anchor, title, choices)
   local list = {}
   for _, c in ipairs(choices) do list[#list + 1] = c end
   list[#list + 1] = { text = "|cff888888Close|r" }
+  local maxW = (menu.title.GetUnboundedStringWidth and menu.title:GetUnboundedStringWidth() or menu.title:GetStringWidth() or 0) + 24
   local reloadRow
   for i, c in ipairs(list) do
     local b = menu.buttons[i]
     if not b then
       b = flatButton(menu, " ", MENU_W - 8, ROW_H)
       b:SetPoint("TOP", 0, -4 - (ROW_H + 1) * i)
-      local fs = b:GetFontString() -- left-align the text in menu rows
+      local fs = b:GetFontString() -- left-align and clamp text inside the menu row
       if fs then
         fs:ClearAllPoints()
         fs:SetPoint("LEFT", 8, 0)
+        fs:SetPoint("RIGHT", -8, 0)
         fs:SetJustifyH("LEFT")
+        fs:SetWordWrap(false)
       end
       menu.buttons[i] = b
     end
     b:SetText(c.header and ("|cffb48cff" .. c.text .. "|r") or c.text)
+    local fs = b:GetFontString()
+    if fs then
+      local w
+      if fs.GetUnboundedStringWidth then
+        w = fs:GetUnboundedStringWidth()
+      else
+        b:SetWidth(MENU_MAX_W)
+        w = fs:GetStringWidth() or 0
+      end
+      if (w + 28) > maxW then maxW = w + 28 end
+    end
     b.bg:SetShown(not c.header)      -- section headers: no button background
     b:SetEnabled(not c.header)
     b:SetScript("OnClick", function()
@@ -195,15 +212,17 @@ local function showChoices(anchor, title, choices)
     b:Show()
     if c.reload then reloadRow = b end
   end
+  local menuW = math.max(MENU_W, math.min(MENU_MAX_W, math.ceil(maxW)))
+  for i = 1, #list do menu.buttons[i]:SetWidth(menuW - 8) end
   for i = #list + 1, #menu.buttons do menu.buttons[i]:Hide() end
-  menu:SetSize(MENU_W, 30 + (ROW_H + 1) * #list)
+  menu:SetSize(menuW, 30 + (ROW_H + 1) * #list)
   menu:SetScale(Luna.db.panel.scale or 1)
   menu:ClearAllPoints()
   if frame and frame:IsShown() and anchor ~= LunaMinimapButton then
     -- Opened from the panel: sit NEXT TO the panel (right side, or left if
     -- there's no room on the right), lined up with its top edge.
     local right = (frame:GetRight() or 0) * frame:GetEffectiveScale()
-    local need = MENU_W * menu:GetEffectiveScale() + 8
+    local need = menuW * menu:GetEffectiveScale() + 8
     local screen = UIParent:GetRight() * UIParent:GetEffectiveScale()
     if right + need <= screen then
       menu:SetPoint("TOPLEFT", frame, "TOPRIGHT", 4, 0)
@@ -521,19 +540,12 @@ local function dataStoreMenu(anchor)
   showChoices(anchor, "LunaDB recorder", choices)
 end
 
--- The Menu button: every action in one click.
-local function mainMenu(anchor)
-  local function onOff(v) return v and "|cff40ff40ON|r" or "|cff888888off|r" end
+-- Developer tools submenu (shown only when /luna dev is ON).
+local function devToolsMenu(anchor)
   local nErr = #(Luna.db.errors or {})
-  local nSkip, nAvoid = 0, 0
-  for _ in pairs(Luna.Questie.IgnoreList()) do nSkip = nSkip + 1 end
-  for _ in pairs(Luna.Ranking.AvoidList()) do nAvoid = nAvoid + 1 end
-  local nFlights = (Luna.Travel and Luna.Travel.KnownCount and Luna.Travel.KnownCount()) or 0
-  local nBuys = (Luna.Prep and Luna.Prep.ShoppingList) and #Luna.Prep.ShoppingList() or 0
   local nRec = (Luna.DataStore and Luna.DataStore.Count and Luna.DataStore.Count()) or 0
-  local choices = {
-    { text = "Help & reporting", header = true },
-    { text = "|cff66ccffReport a bug / feedback...|r", fn = function() Luna.ShowBugReport() end },
+  showChoices(anchor, "Developer tools", {
+    { text = "Diagnostics & tuning", header = true },
     { text = "Copy diagnostics report", fn = function() Luna.ShowReport() end },
     { text = "Copy tuning data", fn = function() Luna.ShowTuning() end },
     { text = "Clear tuning data", fn = function() Luna.Tuning.Clear() end },
@@ -542,6 +554,24 @@ local function mainMenu(anchor)
     { text = "Clear errors", fn = function()
         wipe(Luna.db.errors); Luna._errorWarned = false; Luna.Print("Error log cleared."); P.Update()
       end },
+    { text = "Data & chat dumps", header = true },
+    { text = ("LunaDB recorder (%d)..."):format(nRec), fn = function() dataStoreMenu(anchor) end },
+    { text = "Zone ranking (and why)", fn = function() Luna.Refresh(); Luna.Ranking.Print() end },
+    { text = "Next steps list", fn = function() Luna.Refresh(); Luna.Steps.Print() end },
+    { text = "Character info", fn = function() Luna.PrintStatus() end },
+    { text = "Refresh quest data (QuestieDB)", fn = function() Luna.Questie.Rebuild() end },
+  })
+end
+
+-- The Menu button: every action in one click.
+local function mainMenu(anchor)
+  local function onOff(v) return v and "|cff40ff40ON|r" or "|cff888888off|r" end
+  local nSkip, nAvoid = 0, 0
+  for _ in pairs(Luna.Questie.IgnoreList()) do nSkip = nSkip + 1 end
+  for _ in pairs(Luna.Ranking.AvoidList()) do nAvoid = nAvoid + 1 end
+  local nFlights = (Luna.Travel and Luna.Travel.KnownCount and Luna.Travel.KnownCount()) or 0
+  local nBuys = (Luna.Prep and Luna.Prep.ShoppingList) and #Luna.Prep.ShoppingList() or 0
+  local choices = {
     { text = "Where to quest", header = true },
     { text = "Stay on a quest...", fn = function() questFocusMenu(anchor) end },
     { text = "Choose a zone...", fn = function() zoneMenu(anchor) end },
@@ -549,9 +579,7 @@ local function mainMenu(anchor)
     { text = nBuys > 0 and ("AH / Vendor buys (%d)..."):format(nBuys) or "AH / Vendor buys...",
       fn = function() shoppingMenu(anchor) end },
     { text = "Show current step on map", fn = function() P.OpenMapForStep() end },
-    { text = "Zone ranking (and why)", fn = function() Luna.Refresh(); Luna.Ranking.Print() end },
-    { text = "Next steps list", fn = function() Luna.Refresh(); Luna.Steps.Print() end },
-    { text = "Character info", fn = function() Luna.PrintStatus() end },
+    { text = ("Flight paths (%d known)..."):format(nFlights), fn = function() flightMenu(anchor) end },
   }
   if nSkip > 0 then
     choices[#choices + 1] = { text = ("Skipped quests (%d)..."):format(nSkip), fn = function() skippedMenu(anchor) end }
@@ -575,15 +603,16 @@ local function mainMenu(anchor)
     { text = ("Arrow & text size: |cffd8c4ff%s, %s|r"):format(Luna.Arrow.SizeName(), Luna.Arrow.TextSizeName()),
       fn = function() Luna.Arrow.ShowSizeSlider() end },
     { text = "Minimap button: " .. onOff(Luna.db.minimap.show), fn = function() Luna.Minimap.Toggle() end },
-    { text = "Data", header = true },
-    { text = ("Flight paths (%d known)..."):format(nFlights), fn = function() flightMenu(anchor) end },
-    { text = ("LunaDB recorder (%d)..."):format(nRec), fn = function() dataStoreMenu(anchor) end },
-    { text = "Refresh quest data (QuestieDB)", fn = function() Luna.Questie.Rebuild() end },
-    { text = "Reload UI", reload = true, fn = function()
-        -- Only reached when the secure button isn't there (e.g. in combat).
-        Luna.Print("Can't reload from the menu right now (in combat?) - type /reload")
-      end },
+    { text = "Help", header = true },
+    { text = "|cff66ccffReport a bug / feedback...|r", fn = function() Luna.ShowBugReport() end },
   }
+  if Luna.db.devMode then
+    opts[#opts + 1] = { text = "|cffffcc66Developer tools...|r", fn = function() devToolsMenu(anchor) end }
+  end
+  opts[#opts + 1] = { text = "Reload UI", reload = true, fn = function()
+      -- Only reached when the secure button isn't there (e.g. in combat).
+      Luna.Print("Can't reload from the menu right now (in combat?) - type /reload")
+    end }
   for _, c in ipairs(opts) do choices[#choices + 1] = c end
   showChoices(anchor, "Luna " .. Luna.VERSION, choices)
 end
@@ -1115,7 +1144,7 @@ function P.Update()
       frame.progress:SetText("")
     end
   else
-    frame.step:SetText("|cff888888Nothing to do - Menu > Next steps list|r")
+    frame.step:SetText("|cff888888Nothing to do - Menu > Choose a zone|r")
     frame.progress:SetText("")
   end
 
@@ -1164,9 +1193,9 @@ function P.Update()
   if top and top.pinned and (top.info.doable or 0) == 0 then
     alert = ("|cffff8040Nothing left in %s - click Unpin|r"):format(top.name)
   elseif nErr > 0 then
-    alert = ("|cffff5555%d error(s) caught - Menu > Copy errors|r"):format(nErr)
+    alert = ("|cffff5555%d error(s) caught - %s|r"):format(nErr, Luna.db.devMode and "Menu > Developer tools" or "Menu > Report a bug")
   elseif gear.warnings and #gear.warnings > 0 then
-    alert = ("|cffff8040%d gear warning(s) - Menu > Character info|r"):format(#gear.warnings)
+    alert = ("|cffff8040%d gear warning(s) - /luna status|r"):format(#gear.warnings)
   elseif c.talentPoints and c.talentPoints > 0 then
     alert = ("|cff40c0ff%d talent point(s) to spend|r"):format(c.talentPoints)
   elseif not prep and c.bagFree and c.bagFree <= 3 then
@@ -1200,7 +1229,8 @@ function P.UpdateDistance()
   if not frame or not frame:IsShown() or Luna.inCombat then return end
   local step = Luna.state.steps and Luna.state.steps[1]
   if step and step.target then
-    step.distance, step.sameContinent = Luna.Locate.DistanceFrom(Luna.Locate.PlayerWorld(), step.target)
+    local navT = (Luna.Locate.ResolveEntrance and Luna.Locate.ResolveEntrance(step.target, step)) or step.target
+    step.distance, step.sameContinent = Luna.Locate.DistanceFrom(Luna.Locate.PlayerWorld(), navT)
   end
   frame.dist:SetText(step and Luna.Steps.DistanceText(step) or "")
   local alert = pickupHint(step) or frame.baseAlert or ""
