@@ -1,0 +1,41 @@
+## Interface: 16001
+## Title: Luna
+## Notes: Smart leveling guide & route planner for WoW: Forever. Type /luna
+## Author: Luna Contributors
+## Version: 0.9.3-beta
+## SavedVariables: LunaDB
+## OptionalDeps: QuestieDB, WaypointUI, Auctionator
+
+# ---------------------------------------------------------------------------
+# Lines starting with a single # are comments.
+#
+# INTERFACE NUMBER: 16001 = WoW: Forever 1.60.1. If a patch makes Luna
+#   "out of date", type /dump select(4, GetBuildInfo()) in game and update
+#   ## Interface above.
+#
+# Optional companion addons (none required):
+#   * QuestieDB   - turn-in / pickup database (Luna falls back to native maps + LunaDB)
+#   * WaypointUI  - enhanced 3D waypoint pin (Luna also has its own built-in arrow)
+#   * Auctionator - price estimates on /luna buy shopping lists
+# ---------------------------------------------------------------------------
+
+# Load order matters: Core first (creates shared helpers), Slash last.
+Core.lua
+Compat.lua
+Data\Zones.lua
+Scanner.lua
+Ranking.lua
+QuestieBridge.lua
+DataStore.lua
+Locate.lua
+Tuning.lua
+Steps.lua
+Travel.lua
+Prep.lua
+Nav.lua
+Arrow.lua
+MapRoute.lua
+AutoQuest.lua
+Panel.lua
+Minimap.lua
+Slash.lua

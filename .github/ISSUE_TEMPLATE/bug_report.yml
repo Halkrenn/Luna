@@ -1,0 +1,32 @@
+name: Bug Report / Feedback
+description: Report a bug, wrong/missing quest location, routing issue, or share LunaDB data
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **Luna**!
+        In game, run **`/luna bug`** (or open **Menu → Report a bug / feedback...**), press **Ctrl+C**, and paste it below.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe what you expected vs. what Luna showed (and what quest/NPC if applicable).
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output from /luna bug
+      description: Paste the text copied from /luna bug (it automatically omits character and realm names).
+      render: markdown
+    validations:
+      required: false
+  - type: checkboxes
+    id: questie
+    attributes:
+      label: Companion addons & optional SavedVariables
+      options:
+        - label: QuestieDB was enabled during this session
+        - label: I attached my SavedVariables/Luna.lua file (WTF/Account/<YOU>/SavedVariables/Luna.lua)
