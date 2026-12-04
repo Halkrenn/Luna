@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.13-beta
+- Fixed multi-objective custom quests staying pinned on an already-finished objective spot by checking live client quest map markers before the `LunaDB` recorder, tagging recorded `LunaDB` objective spots by objective index, and filtering finished `extraObjectives`.
+- Fixed cross-zone quest turn-ins (such as Badlands quests turning in across the Loch Modan border) showing no location by checking `GetQuestUiMapID`, `C_QuestLog.GetNextWaypoint` map fallbacks, and current-continent zone maps.
+- Kept ready cross-border turn-ins within 1,000 yards on the active route instead of shelving them into the backlog behind farther objectives.
+- Updated the GitHub Release workflow to publish only the current release's changelog section instead of the entire `CHANGELOG.md`.
+
 ## 0.9.12-beta
 - Fixed cave keyword false positives on words like *examine*, *mineral*, and *scavenger*, and prevented inns or town buildings from being learned as cave entrances.
 - Cached cave entrance and objective progress lookups inside the 20 FPS on-screen arrow loop to eliminate per-frame allocations.

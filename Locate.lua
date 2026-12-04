@@ -5,6 +5,7 @@
     1. QuestieDB (once it's installed and its real API is wired in)
     2. The game client's own quest map data (modern quest POI functions).
        Not every Forever build provides these - /luna debug shows which work.
+    3. LunaDB clean-room recorder fallback (only when 1 & 2 return nil).
   Distances are in yards, computed from map positions (no secret data needed).
 ]]
 local _, Luna = ...
@@ -124,23 +125,71 @@ local function findOnMap(mapID, questID)
   return nil
 end
 
+local continentZones = {}
+
+local function questUiMapID(questID)
+  if not (questID and GetQuestUiMapID) then return nil end
+  local ok, m = pcall(GetQuestUiMapID, questID)
+  m = ok and API.Clean(m) or nil
+  return (type(m) == "number" and m > 0) and m or nil
+end
+
+local function continentZoneMaps(mapID)
+  if not (mapID and C_Map and C_Map.GetMapInfo and C_Map.GetMapChildrenInfo) then return nil end
+  local contType = (Enum and Enum.UIMapType and Enum.UIMapType.Continent) or 2
+  local zoneType = (Enum and Enum.UIMapType and Enum.UIMapType.Zone) or 3
+  local cur, contID = mapID, nil
+  for _ = 1, 10 do
+    local ok, info = pcall(C_Map.GetMapInfo, cur)
+    if not ok or not info then break end
+    if info.mapType == contType then
+      contID = API.Clean(info.mapID) or cur
+      break
+    end
+    local parent = API.Clean(info.parentMapID)
+    if not parent or parent == 0 then break end
+    cur = parent
+  end
+  if not contID then return nil end
+  if continentZones[contID] ~= nil then return continentZones[contID] or nil end
+  local ok, children = pcall(C_Map.GetMapChildrenInfo, contID, zoneType, true)
+  local list = false
+  if ok and type(children) == "table" then
+    list = {}
+    for _, info in ipairs(children) do
+      local mid = API.Clean(info.mapID)
+      if type(mid) == "number" and mid > 0 then
+        list[#list + 1] = mid
+      end
+    end
+  end
+  continentZones[contID] = list
+  return list or nil
+end
+
 -- Returns a target { mapID, x, y (0..1), source } for a quest, or nil.
 function Loc.ForQuest(q)
   if not q or not q.questID then return nil end
 
-  -- 1) QuestieDB (optional) or LunaDB clean-room recorder first
+  -- 1) QuestieDB (optional)
   local t = Luna.Questie.LocateQuest(q)
   if t then return t end
-  t = Luna.DataStore and Luna.DataStore.LocateQuest and Luna.DataStore.LocateQuest(q)
-  if t then return t end
 
-  -- 2) Client (when QuestieDB is missing or doesn't know the quest):
-  --    quest marker on your current map, then on the quest's zone map
+  -- 2) Client (live map POIs update dynamically as multi-part objectives finish):
+  --    current map, client's quest UI map, quest header zone map, next waypoint,
+  --    then other zones on this continent (e.g. turn-ins just across a border).
   local here = Luna.state.char.loc and Luna.state.char.loc.mapID
   t = findOnMap(here, q.questID)
   if t then return t end
+
+  local uiMap = questUiMapID(q.questID)
+  if uiMap and uiMap ~= here then
+    t = findOnMap(uiMap, q.questID)
+    if t then return t end
+  end
+
   local zoneMap = Loc.MapIDForZone(q.zone)
-  if zoneMap and zoneMap ~= here then
+  if zoneMap and zoneMap ~= here and zoneMap ~= uiMap then
     t = findOnMap(zoneMap, q.questID)
     if t then return t end
   end
@@ -148,10 +197,31 @@ function Loc.ForQuest(q)
   -- 3) Client: "next waypoint" (used by the game when the quest is on another map)
   if C_QuestLog and C_QuestLog.GetNextWaypoint then
     local ok, mapID, x, y = pcall(C_QuestLog.GetNextWaypoint, q.questID)
-    if ok and API.Clean(mapID) and API.Clean(x) and API.Clean(y) then
-      return { mapID = mapID, x = x, y = y, source = "next waypoint" }
+    mapID = ok and API.Clean(mapID) or nil
+    x = ok and API.Clean(x) or nil
+    y = ok and API.Clean(y) or nil
+    if type(mapID) == "number" and mapID > 0 then
+      if type(x) == "number" and type(y) == "number" and (x ~= 0 or y ~= 0) then
+        return { mapID = mapID, x = x, y = y, source = "next waypoint" }
+      end
+      t = findOnMap(mapID, q.questID)
+      if t then return t end
     end
   end
+
+  if here then
+    for _, zMap in ipairs(continentZoneMaps(here) or {}) do
+      if zMap ~= here and zMap ~= uiMap and zMap ~= zoneMap then
+        t = findOnMap(zMap, q.questID)
+        if t then return t end
+      end
+    end
+  end
+
+  -- 4) LunaDB clean-room recorder fallback (when QuestieDB & client markers return nil)
+  t = Luna.DataStore and Luna.DataStore.LocateQuest and Luna.DataStore.LocateQuest(q)
+  if t then return t end
+
   return nil
 end
 
@@ -159,9 +229,11 @@ end
 function Loc.Probe(q)
   local parts = {}
   local here = Luna.state.char.loc and Luna.state.char.loc.mapID
+  local uiMap = questUiMapID(q.questID)
   local zoneMap = Loc.MapIDForZone(q.zone)
   local function fmt(t) return t and ("%d @ %.1f,%.1f"):format(t.mapID, t.x * 100, t.y * 100) or "nil" end
   parts[#parts + 1] = "here:" .. fmt(findOnMap(here, q.questID))
+  parts[#parts + 1] = "uiMap(" .. tostring(uiMap) .. "):" .. fmt(uiMap and findOnMap(uiMap, q.questID))
   parts[#parts + 1] = "zoneMap(" .. tostring(zoneMap) .. "):" .. fmt(zoneMap and findOnMap(zoneMap, q.questID))
   if C_QuestLog and C_QuestLog.GetNextWaypoint then
     local ok, m, x, y = pcall(C_QuestLog.GetNextWaypoint, q.questID)
@@ -172,6 +244,8 @@ function Loc.Probe(q)
   -- QuestieDB's answer, to compare against the game's marker (checks coordinates line up)
   local qt = Luna.Questie.LocateQuest(q)
   parts[#parts + 1] = "questie:" .. fmt(qt) .. (qt and (" (" .. qt.source .. ")") or "")
+  local dt = Luna.DataStore and Luna.DataStore.LocateQuest and Luna.DataStore.LocateQuest(q)
+  parts[#parts + 1] = "lunaDB:" .. fmt(dt) .. (dt and (" (" .. dt.source .. ")") or "")
   return table.concat(parts, " | ")
 end
 

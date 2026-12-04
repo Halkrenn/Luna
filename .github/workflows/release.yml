@@ -35,6 +35,19 @@ jobs:
           if [[ "$TAG" == *beta* || "$TAG" == *alpha* || "$TAG" == *rc* ]]; then
             IS_PRE=true
           fi
+          awk -v ver="$TAG" '
+            { sub(/\r$/, "") }
+            $0 == "## " ver { printing=1; next }
+            /^## / && printing { exit }
+            printing { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          if [[ ! -s RELEASE_NOTES.md ]]; then
+            awk '
+              { sub(/\r$/, "") }
+              /^## / { if (printing) exit; printing=1; next }
+              printing { print }
+            ' CHANGELOG.md > RELEASE_NOTES.md
+          fi
           echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
           echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
 
@@ -42,6 +55,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ steps.pkg.outputs.zip }}
-          body_path: CHANGELOG.md
+          body_path: RELEASE_NOTES.md
           prerelease: ${{ steps.pkg.outputs.prerelease }}
-          generate_release_notes: true
+          generate_release_notes: false

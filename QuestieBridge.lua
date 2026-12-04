@@ -559,7 +559,7 @@ local function objectivePoints(id, state)
     local okEo, extras = pcall(QuestDB.extraObjectives, id)
     if okEo and type(extras) == "table" then
       for _, eo in ipairs(extras) do
-        if type(eo) == "table" then
+        if type(eo) == "table" and not isFinished(state, eo[3]) then
           addObjective(function(cap)
             if type(eo[1]) == "table" then addSpawns(points, eo[1], nil, true, cap) end
             if type(eo[5]) == "table" then

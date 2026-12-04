@@ -16,7 +16,7 @@ description: >-
 2. **Bump version & changelog**
    - Update `Luna.VERSION` in `Core.lua`.
    - Update `## Version:` in `Luna.toc`.
-   - Prepend a `## <version>` section to `CHANGELOG.md`.
+   - Prepend a `## <version>` section to `CHANGELOG.md` (heading must match `<version>` exactly; `.github/workflows/release.yml` extracts only that section for the GitHub Release body).
 
 3. **Commit, tag, and push**
    - Stage only the release files (keep `dist/` untracked/gitignored).

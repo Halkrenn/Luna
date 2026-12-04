@@ -76,6 +76,7 @@ S.HERE_OBJECTIVE_YARDS = 45   -- objectives you are standing right on top of sti
 S.BACKLOG_DETOUR = 600   -- travelling: a turn-in elsewhere joins the route if it's at most this much extra walk
 S.MAX_TURNIN_RUN_YARDS = 2000 -- lone turn-in farther than this waits unless 2+ turn-ins share the zone or log is full
 S.CLASS_PULL_YARDS = 1500     -- pull in-log class quests onto the route only within this range (or current/focus zone)
+S.NEARBY_TURNIN_YARDS = 1000  -- keep nearby cross-border turn-ins on the active route
 S.XP_LOSS_GAP = 5        -- a quest this many levels below you loses XP each level: hand it in soon
 S.LOG_SPARE = 5          -- log within this many of full = turn-in run now
 S.BONUS_CLASS = 80       -- in-log class quests (totems, forms, pets...): high priority even when green/far
@@ -759,10 +760,15 @@ function S.Compute()
           local d = s.target and pw and Loc.DistanceFrom(pw, s.target)
           classNear = not s.target or isLocal(s.target) or (d ~= nil and d <= S.CLASS_PULL_YARDS)
         end
+        local nearbyTurnin = false
+        if q.isComplete and s.target and pw then
+          local d, sameC = Loc.DistanceFrom(pw, s.target)
+          nearbyTurnin = (sameC == true and d ~= nil and d <= S.NEARBY_TURNIN_YARDS)
+        end
         if not q.isComplete and not classNear and not inFocus(q, s.target) then
           s.later = true
           setAside(s, later, "later", nil)
-        elseif s.target and not isLocal(s.target) and not classNear then
+        elseif s.target and not isLocal(s.target) and not classNear and not nearbyTurnin then
           -- e.g. a Stormwind turn-in while you quest in Duskwood
           local zone = Loc.MapName(s.target.mapID)
           if q.isComplete then setAside(s, there, "there", "in " .. zone)

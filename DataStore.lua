@@ -15,7 +15,7 @@ local API = Luna.API
 local D = {}
 Luna.DataStore = D
 
-local MAX_OBJ_SPOTS = 6
+local MAX_OBJ_SPOTS = 8
 local OBJ_MIN_SEP = 0.02
 local NATIVE_CACHE_TTL = 15
 
@@ -198,27 +198,30 @@ function D.OnQuestLogUpdate()
           end
           objProgress[qid] = prev
         else
-          local advanced = false
+          local advancedIdx = {}
           for i, o in ipairs(list) do
             local cur = o.numFulfilled or (o.finished and 1 or 0)
-            if cur > (prev[i] or 0) then advanced = true end
+            if cur > (prev[i] or 0) then advancedIdx[#advancedIdx + 1] = i end
             prev[i] = cur
           end
-          if advanced and canRecordSpot then
+          if #advancedIdx > 0 and canRecordSpot then
             local rec = ensureQuest(qid)
             if q.title and not rec.title then rec.title = q.title end
             if q.level and q.level > 0 and not rec.level then rec.level = q.level end
             if q.zone and q.zone ~= "" and not rec.zone then rec.zone = q.zone end
             rec.objs = rec.objs or {}
-            local farEnough = true
-            for _, p in ipairs(rec.objs) do
-              if p.mapID == loc.mapID and math.abs(p.x - loc.x) < OBJ_MIN_SEP and math.abs(p.y - loc.y) < OBJ_MIN_SEP then
-                farEnough = false
-                break
+            for _, objIdx in ipairs(advancedIdx) do
+              if #rec.objs >= MAX_OBJ_SPOTS then break end
+              local farEnough = true
+              for _, p in ipairs(rec.objs) do
+                if p.mapID == loc.mapID and p.obj == objIdx and math.abs(p.x - loc.x) < OBJ_MIN_SEP and math.abs(p.y - loc.y) < OBJ_MIN_SEP then
+                  farEnough = false
+                  break
+                end
               end
-            end
-            if farEnough and #rec.objs < MAX_OBJ_SPOTS then
-              rec.objs[#rec.objs + 1] = { mapID = loc.mapID, x = round4(loc.x), y = round4(loc.y) }
+              if farEnough then
+                rec.objs[#rec.objs + 1] = { mapID = loc.mapID, x = round4(loc.x), y = round4(loc.y), obj = objIdx }
+              end
             end
           end
         end
@@ -259,12 +262,27 @@ function D.LocateQuest(q)
   if q.isComplete then return D.LocateFinisher(q.questID) end
   local rec = store().quests[q.questID]
   if not (rec and rec.objs and #rec.objs > 0) then return nil end
+  local finishedObj, hasDone, hasOpen = {}, false, false
+  local list = API.GetQuestObjectives and API.GetQuestObjectives(q.questID)
+  if list then
+    for i, o in ipairs(list) do
+      if o.finished then
+        finishedObj[i] = true
+        hasDone = true
+      else
+        hasOpen = true
+      end
+    end
+  end
   local pw = Luna.Locate and Luna.Locate.PlayerWorld and Luna.Locate.PlayerWorld()
   local best, bestD
   for _, pt in ipairs(rec.objs) do
-    local d = pw and Luna.Locate.DistanceFrom and Luna.Locate.DistanceFrom(pw, pt)
-    if not best or (d and (not bestD or d < bestD)) then
-      best, bestD = pt, d
+    local skip = (pt.obj and finishedObj[pt.obj]) or (not pt.obj and hasDone and hasOpen)
+    if not skip then
+      local d = pw and Luna.Locate.DistanceFrom and Luna.Locate.DistanceFrom(pw, pt)
+      if not best or (d and (not bestD or d < bestD)) then
+        best, bestD = pt, d
+      end
     end
   end
   if not best then return nil end
