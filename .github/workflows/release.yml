@@ -10,14 +10,38 @@ permissions:
   contents: write
 
 jobs:
-  package:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Build clean addon zip
+        id: pkg
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          if [[ -z "$TAG" || "$GITHUB_REF_NAME" == "main" ]]; then
+            TAG=$(grep -E '^## Version:' Luna.toc | awk '{print $3}')
+          fi
+          ZIP="Luna-${TAG}.zip"
+          STAGE="build_stage/Luna"
+          mkdir -p "$STAGE/Data" "$STAGE/Media"
+          cp Luna.toc *.lua "$STAGE/"
+          cp Data/*.lua "$STAGE/Data/"
+          cp Media/*.tga "$STAGE/Media/"
+          (cd build_stage && zip -r "../$ZIP" Luna)
+          rm -rf build_stage
+          IS_PRE=false
+          if [[ "$TAG" == *beta* || "$TAG" == *alpha* || "$TAG" == *rc* ]]; then
+            IS_PRE=true
+          fi
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          fetch-depth: 0
-      - name: Package & Upload Addon
-        uses: BigWigsMods/packager@v2
-        env:
-          CF_API_KEY: ${{ secrets.CF_SEC_KEY || secrets.CF_API_KEY }}
-          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
+          files: ${{ steps.pkg.outputs.zip }}
+          body_path: CHANGELOG.md
+          prerelease: ${{ steps.pkg.outputs.prerelease }}
+          generate_release_notes: true
