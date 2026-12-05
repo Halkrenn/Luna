@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.14-beta
+- Added a pre-planned 1-60 leveling route roadmap (`Data/Routes.lua`) for Alliance and Horde, incorporating WoW: Forever custom zones (*Zephras Isle*, *Riverglades*, *Mount Hyjal*) and dungeons while keeping Luna's dynamic intra-zone step solver.
+- Added **Menu > Leveling route (Planned)...**, a **Leveling route** toggle in Settings, and `/luna guide [planned|dynamic|next|reset|list]` (`/luna roadmap`) to switch between Planned chapters and Dynamic zone picking, advance chapters, or jump to any chapter.
+- Displayed the active route chapter level range and one-line route tip directly on the Luna panel.
+- Removed the noisy low-level `"Losing XP each level you gain"` backlog warning and its extra detour boost.
+- Updated the GitHub and CurseForge showcase gallery images to reflect the current UI, icon, clean player menu, and 1-60 route controls.
+
 ## 0.9.13-beta
 - Fixed multi-objective custom quests staying pinned on an already-finished objective spot by checking live client quest map markers before the `LunaDB` recorder, tagging recorded `LunaDB` objective spots by objective index, and filtering finished `extraObjectives`.
 - Fixed cross-zone quest turn-ins (such as Badlands quests turning in across the Loch Modan border) showing no location by checking `GetQuestUiMapID`, `C_QuestLog.GetNextWaypoint` map fallbacks, and current-continent zone maps.

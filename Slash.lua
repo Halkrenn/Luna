@@ -114,8 +114,11 @@ local function buildDebugReport()
     ((Luna.state.unknownHeaders and #Luna.state.unknownHeaders > 0) and table.concat(Luna.state.unknownHeaders, ", ") or "none")
   out[#out + 1] = ""
   local pin, pinUntil = Luna.Ranking.PinnedZone()
-  out[#out + 1] = ("Difficulty: %s (planning as level %d) | Staying in: %s | Set aside: %s"):format(
+  local rt = Luna.state.route
+  local chLabel = rt and rt.chapter and (rt.chapter.label or rt.chapter.zone) or "-"
+  out[#out + 1] = ("Difficulty: %s (planning as level %d) | Route: %s (%s) | Staying in: %s | Set aside: %s"):format(
     Luna.db.difficulty or "Normal", Luna.PlanLevel(),
+    Luna.Ranking.RouteMode(), chLabel,
     pin and (pin .. (pinUntil and (" until " .. pinUntil) or "")) or "-", Luna.Ranking.AvoidText() or "-")
   out[#out + 1] = ("Auto turn-in: %s | Auto accept: %s | Auto-sell junk: %s | Min durability: %s"):format(
     tostring(Luna.db.autoTurnIn), tostring(Luna.db.autoAccept), tostring(Luna.db.autoSellJunk),
@@ -129,9 +132,8 @@ local function buildDebugReport()
     if b then
       local z = {}
       for name, n in pairs(b.zones) do z[#z + 1] = name .. " " .. n end
-      out[#out + 1] = ("Backlog: %d finished quest(s) elsewhere (%s) | %d on the route now (%s) | urgent: %s"):format(
-        b.count, #z > 0 and table.concat(z, ", ") or "-", b.moved, b.mode,
-        #b.urgent > 0 and table.concat(b.urgent, ", ") or "none")
+      out[#out + 1] = ("Backlog: %d finished quest(s) elsewhere (%s) | %d on the route now (%s)"):format(
+        b.count, #z > 0 and table.concat(z, ", ") or "-", b.moved, b.mode)
     end
   end
   for i, s in ipairs(Luna.state.steps or {}) do
@@ -242,9 +244,11 @@ local function buildBugReport()
       tostring(c.level or 0), tostring(c.className or c.classFile or "?"), tostring(c.faction or "?"),
       tostring(loc.zone or "?"), (loc.subzone and loc.subzone ~= "") and loc.subzone or "-",
       tostring(loc.mapID or "?")),
-    ("- Mode: style=`%s`, difficulty=`%s`, autoTurnIn=`%s`, autoAccept=`%s`"):format(
+    ("- Mode: style=`%s`, difficulty=`%s`, route=`%s` (%s), autoTurnIn=`%s`, autoAccept=`%s`"):format(
       tostring(Luna.STYLE_LABEL[Luna.db.questStyle] or Luna.db.questStyle),
       tostring(Luna.db.difficulty or "Normal"),
+      tostring(Luna.Ranking and Luna.Ranking.RouteMode and Luna.Ranking.RouteMode() or "Planned"),
+      tostring((Luna.state.route and Luna.state.route.chapter and Luna.state.route.chapter.id) or "-"),
       tostring(Luna.db.autoTurnIn), tostring(Luna.db.autoAccept)),
     ("- Data sources: QuestieDB=%s | Arrow=%s | %s | Quests in log=%d"):format(
       Luna.Questie and (Luna.Questie.ready and "ready" or (Luna.Questie.problem or "unavailable")) or "none",
@@ -337,6 +341,7 @@ function Luna.HandleSlash(msg)
     line("/luna scale 1.3 - make the panel bigger/smaller (or drag its corner)")
     line("/luna minimap - hide/show the minimap button")
     line("/luna rank - top 3 zones with reasons")
+    line("/luna guide [planned|dynamic|next|reset|list] - 1-60 leveling route roadmap")
     line("/luna next - your next 12 steps + what's skipped and why")
     line("/luna dungeons - dungeons for your level + available quests")
     line("/luna buy [zone] - quest & zone AH / vendor shopping list (/luna ah, /luna shop)")
@@ -379,6 +384,20 @@ function Luna.HandleSlash(msg)
   elseif cmd == "rank" then
     Luna.Refresh()
     Luna.Ranking.Print()
+  elseif cmd == "guide" or cmd == "roadmap" then
+    if rest == "planned" or rest == "dynamic" then
+      Luna.Ranking.SetRouteMode(rest)
+    elseif rest == "next" then
+      Luna.Ranking.NextChapter()
+    elseif rest == "reset" then
+      Luna.Ranking.ResetRoute()
+    elseif rest == "list" or rest == "all" then
+      Luna.Refresh()
+      Luna.Ranking.PrintRoute(true)
+    else
+      Luna.Refresh()
+      Luna.Ranking.PrintRoute(false)
+    end
   elseif cmd == "next" then
     Luna.Refresh()
     Luna.Steps.Print()

@@ -274,6 +274,279 @@ function R.SetLastTop(name)
   Luna.db.lastTop[charKey()] = name
 end
 
+-- Planned 1-60 route helpers ------------------------------------------------
+local function routeStore()
+  Luna.db.routeState = Luna.db.routeState or {}
+  local key = charKey()
+  local s = Luna.db.routeState[key]
+  if type(s) ~= "table" then
+    s = { skipped = {}, manualId = nil }
+    Luna.db.routeState[key] = s
+  end
+  s.skipped = s.skipped or {}
+  return s
+end
+
+local function raceMatches(races, raceName)
+  if not races then return true end
+  if not raceName or raceName == "" then return true end
+  local low = raceName:lower()
+  for _, r in ipairs(races) do
+    if r:lower() == low then return true end
+  end
+  return false
+end
+
+local function chapterDoable(r)
+  return (r and r.info and r.info.doable) or 0
+end
+
+function R.RouteMode()
+  return (Luna.db and Luna.db.routeMode == "Dynamic") and "Dynamic" or "Planned"
+end
+
+function R.SetRouteMode(mode)
+  local norm = type(mode) == "string" and mode:lower() or ""
+  local nextMode = (norm == "dynamic" and "Dynamic") or (norm == "planned" and "Planned") or nil
+  if not nextMode then return end
+  Luna.db.routeMode = nextMode
+  R.SetLastTop(nil)
+  if Luna.Steps and Luna.Steps.ClearSticky then Luna.Steps.ClearSticky() end
+  Luna.Print(nextMode == "Planned"
+    and "Leveling route: Planned (1-60 chapters)."
+    or "Leveling route: Dynamic (score-based).")
+  Luna.RequestRefresh("routeMode")
+end
+
+function R.ToggleRouteMode()
+  R.SetRouteMode(R.RouteMode() == "Planned" and "Dynamic" or "Planned")
+end
+
+function R.HasRouteOverrides()
+  local st = routeStore()
+  return st.manualId ~= nil or next(st.skipped) ~= nil
+end
+
+function R.IsChapterSkipped(chapterId)
+  if not chapterId then return false end
+  return routeStore().skipped[chapterId] == true
+end
+
+function R.EligibleChapters()
+  local c = Luna.state.char or {}
+  local faction = c.factionCode
+  local race = c.race
+  local hereLower = ((c.loc and c.loc.zone) or ""):lower()
+  local routes = (Luna.Data and Luna.Data.Routes and faction and Luna.Data.Routes[faction]) or {}
+  local out = {}
+  for _, ch in ipairs(routes) do
+    if ch.zone and Luna.Data.Zones[ch.zone] then
+      local zLow = ch.zone:lower()
+      local hereOk = (not ch.onlyIfHere) or (zLow == hereLower)
+      local raceOk = raceMatches(ch.races, race) or (zLow == hereLower)
+      if hereOk and raceOk then
+        out[#out + 1] = ch
+      end
+    end
+  end
+  return out
+end
+
+function R.ActiveChapter()
+  local rt = Luna.state.route
+  if not rt then return nil, nil end
+  return rt.chapter, rt.nextChapter
+end
+
+function R.NextChapter()
+  local ch = R.ActiveChapter()
+  if not ch then
+    Luna.Print("No active route chapter to advance from.")
+    return
+  end
+  local st = routeStore()
+  st.skipped[ch.id] = true
+  st.manualId = nil
+  R.SetLastTop(nil)
+  if Luna.Steps and Luna.Steps.ClearSticky then Luna.Steps.ClearSticky() end
+  Luna.Print(("Moved past chapter: %s."):format(ch.label or ch.zone))
+  Luna.RequestRefresh("routeNext")
+end
+
+function R.JumpToChapter(chapterId)
+  local c = Luna.state.char or {}
+  local routes = (Luna.Data and Luna.Data.Routes and c.factionCode and Luna.Data.Routes[c.factionCode]) or {}
+  local target
+  for _, ch in ipairs(routes) do
+    if ch.id == chapterId then target = ch; break end
+  end
+  if not target then
+    Luna.Print("Unknown route chapter: " .. tostring(chapterId))
+    return
+  end
+  Luna.db.routeMode = "Planned"
+  R.Unpin(true)
+  avoidList()[target.zone:lower()] = nil
+  local st = routeStore()
+  st.skipped[chapterId] = nil
+  st.manualId = chapterId
+  R.SetLastTop(nil)
+  if Luna.Steps and Luna.Steps.ClearSticky then Luna.Steps.ClearSticky() end
+  Luna.Print(("Jumped to route chapter: %s."):format(target.label or target.zone))
+  Luna.RequestRefresh("routeJump")
+end
+
+function R.ResetRoute()
+  local st = routeStore()
+  wipe(st.skipped)
+  st.manualId = nil
+  R.SetLastTop(nil)
+  if Luna.Steps and Luna.Steps.ClearSticky then Luna.Steps.ClearSticky() end
+  Luna.Print("Planned route progress reset.")
+  Luna.RequestRefresh("routeReset")
+end
+
+function R.PrintRoute(showAll)
+  local mode = R.RouteMode()
+  local ch, nextCh = R.ActiveChapter()
+  local eligible = R.EligibleChapters()
+  Luna.Print(("Leveling route (%s):"):format(mode))
+  if ch then
+    local dng = ch.dungeon and (" |cffb48cff[Dungeon: " .. ch.dungeon .. "]|r") or ""
+    DEFAULT_CHAT_FRAME:AddMessage(("  Active: |cffffd100%s|r%s"):format(ch.label or ch.zone, dng))
+    if ch.tip then
+      DEFAULT_CHAT_FRAME:AddMessage("  Tip: " .. ch.tip)
+    end
+    if nextCh then
+      DEFAULT_CHAT_FRAME:AddMessage("  Next up: |cff888888" .. (nextCh.label or nextCh.zone) .. "|r")
+    end
+  elseif mode == "Planned" then
+    DEFAULT_CHAT_FRAME:AddMessage("  No active chapter (falling back to Dynamic zone ranking).")
+  else
+    DEFAULT_CHAT_FRAME:AddMessage("  Using Dynamic score-based zone picking.")
+  end
+  local st = routeStore()
+  local startIdx, stopIdx = 1, #eligible
+  if not showAll and #eligible > 6 then
+    local center = (Luna.state.route and Luna.state.route.index) or 1
+    if not (Luna.state.route and Luna.state.route.index) then
+      local lvl = Luna.PlanLevel()
+      for i, e in ipairs(eligible) do
+        if lvl >= e.min - 1 and lvl <= e.max + 1 then center = i; break end
+      end
+    end
+    startIdx = math.max(1, center - 1)
+    stopIdx = math.min(#eligible, startIdx + 5)
+  end
+  for i = startIdx, stopIdx do
+    local e = eligible[i]
+    local tag = (ch and ch.id == e.id and " |cff40ff40(current)|r")
+      or (st.skipped[e.id] and " |cff888888(skipped)|r")
+      or ""
+    local dng = e.dungeon and (" |cff888888[" .. e.dungeon .. "]|r") or ""
+    DEFAULT_CHAT_FRAME:AddMessage(("  %d. %s%s%s"):format(i, e.label or e.zone, dng, tag))
+  end
+end
+
+local function selectChapter(eligible, level, getZoneResult, hereLower, avoid)
+  local st = routeStore()
+  local hasData = (Luna.Questie and Luna.Questie.ready) or false
+
+  local function isUsable(ch, ignoreSkip)
+    if not ch or not ch.zone then return false end
+    if avoid[ch.zone:lower()] then return false end
+    if not ignoreSkip and st.skipped[ch.id] then return false end
+    return true
+  end
+
+  local function hasWork(ch)
+    if not hasData then return true end
+    return chapterDoable(getZoneResult(ch.zone)) > 0
+  end
+
+  local function nextUsableAfter(idx)
+    for j = idx + 1, #eligible do
+      local nxt = eligible[j]
+      if isUsable(nxt) and hasWork(nxt) then return nxt end
+    end
+    for j = idx + 1, #eligible do
+      local nxt = eligible[j]
+      if isUsable(nxt) then return nxt end
+    end
+    return nil
+  end
+
+  -- Manual chapter override remains active until avoided, skipped, or outleveled.
+  if st.manualId then
+    for i, ch in ipairs(eligible) do
+      if ch.id == st.manualId then
+        if not avoid[ch.zone:lower()] and level <= ch.max + 2 then
+          return ch, nextUsableAfter(i), i, #eligible
+        end
+        break
+      end
+    end
+    st.manualId = nil
+  end
+
+  -- Pass 1: tight level bracket [min - 1, max] with doable work.
+  local matches = {}
+  for i, ch in ipairs(eligible) do
+    if isUsable(ch) and hasWork(ch) and level >= ch.min - 1 and level <= ch.max then
+      matches[#matches + 1] = { idx = i, ch = ch }
+    end
+  end
+  if #matches > 0 then
+    local chosen = matches[1]
+    for _, m in ipairs(matches) do
+      if m.ch.onlyIfHere and m.ch.zone:lower() == hereLower then
+        chosen = m
+        break
+      end
+    end
+    if not chosen.ch.onlyIfHere then
+      for _, m in ipairs(matches) do
+        if m.ch.zone:lower() == hereLower then
+          chosen = m
+          break
+        end
+      end
+    end
+    return chosen.ch, nextUsableAfter(chosen.idx), chosen.idx, #eligible
+  end
+
+  -- Pass 2: graceful buffer [min - 2, max + 2] with doable work.
+  for i, ch in ipairs(eligible) do
+    if isUsable(ch) and hasWork(ch) and level >= ch.min - 2 and level <= ch.max + 2 then
+      return ch, nextUsableAfter(i), i, #eligible
+    end
+  end
+
+  -- Pass 3: closest usable chapter with doable work.
+  local bestIdx, bestCh, bestDist = nil, nil, math.huge
+  for i, ch in ipairs(eligible) do
+    if isUsable(ch) and hasWork(ch) then
+      local mid = (ch.min + ch.max) * 0.5
+      local dist = math.abs(level - mid) - (ch.max >= level and 0.01 or 0)
+      if dist < bestDist then
+        bestIdx, bestCh, bestDist = i, ch, dist
+      end
+    end
+  end
+  if bestCh then
+    return bestCh, nextUsableAfter(bestIdx), bestIdx, #eligible
+  end
+
+  -- Pass 4: first usable chapter in buffer even if all quests are cleared.
+  for i, ch in ipairs(eligible) do
+    if isUsable(ch) and level >= ch.min - 2 and level <= ch.max + 2 then
+      return ch, nextUsableAfter(i), i, #eligible
+    end
+  end
+
+  return nil, nil, nil, #eligible
+end
+
 -- level = the level Luna plans with (Luna.PlanLevel). force = score it even if
 -- the level is way off (used for a pinned zone).
 function R.ScoreZone(name, z, level, hereLower, continent, qs, force)
@@ -452,24 +725,38 @@ function R.Compute()
     pinName = nil
   end
 
-  local results, pinned = {}, nil
+  local results, byZone, pinned = {}, {}, nil
   for name, z in pairs(Luna.Data.Zones) do
     if (z.faction == "C" or z.faction == c.factionCode) and not avoid[name:lower()] then
       local isPin = (name == pinName)
       local r = R.ScoreZone(name, z, level, hereLower, continent, qs, isPin)
-      if r and isPin then
-        r.pinned, r.info.pinned, r.info.pinUntil = true, true, pinUntil
-        r.reasons[#r.reasons + 1] = "You chose to stay here " .. untilText(pinUntil)
-        pinned = r
-      elseif r then
-        results[#results + 1] = r
+      if r then
+        byZone[name:lower()] = r
+        if isPin then
+          r.pinned, r.info.pinned, r.info.pinUntil = true, true, pinUntil
+          r.reasons[#r.reasons + 1] = "You chose to stay here " .. untilText(pinUntil)
+          pinned = r
+        else
+          results[#results + 1] = r
+        end
       end
     end
   end
+  local function getZoneResult(zoneName)
+    local key = zoneName and zoneName:lower()
+    if not key then return nil end
+    if byZone[key] then return byZone[key] end
+    local z = Luna.Data.Zones[zoneName]
+    if not z then return nil end
+    local r = R.ScoreZone(zoneName, z, level, hereLower, continent, qs, true)
+    if r then byZone[key] = r end
+    return r
+  end
+
   -- Stay with the previous pick unless something beats it by more than stickyBonus.
   -- (Not once there's nothing left to do there: then the best zone wins.)
   local lastTop = R.GetLastTop()
-  if lastTop and not pinned then
+  if lastTop and not pinned and R.RouteMode() ~= "Planned" then
     local sticky = (style == "Fastest" and 8) or (style == "Every Quest" and 22) or R.WEIGHTS.stickyBonus
     for _, r in ipairs(results) do
       if r.name == lastTop and r.info.doable > 0 then
@@ -479,6 +766,32 @@ function R.Compute()
     end
   end
   table.sort(results, function(a, b) return a.score > b.score end)
+
+  local routeMode = R.RouteMode()
+  if routeMode == "Planned" and not pinned then
+    local eligible = R.EligibleChapters()
+    local ch, nextCh, idx, total = selectChapter(eligible, level, getZoneResult, hereLower, avoid)
+    Luna.state.route = { mode = "Planned", chapter = ch, nextChapter = nextCh, index = idx, total = total }
+    if ch then
+      local r = getZoneResult(ch.zone)
+      if r then
+        r.planned = true
+        r.chapter = ch
+        r.nextChapter = nextCh
+        r.reasons[#r.reasons + 1] = ("Planned route (%s)"):format(ch.label or ch.zone)
+        for i = #results, 1, -1 do
+          if results[i].name == r.name then
+            table.remove(results, i)
+            break
+          end
+        end
+        table.insert(results, 1, r)
+      end
+    end
+  else
+    Luna.state.route = { mode = routeMode, chapter = nil, nextChapter = nil }
+  end
+
   if pinned then table.insert(results, 1, pinned) end -- a pinned zone is always #1
   if results[1] and results[1].name ~= lastTop then
     if lastTop then Luna.Debug("zone pick changed:", lastTop, "->", results[1].name) end
@@ -503,6 +816,12 @@ function R.Print()
   if #list == 0 then
     Luna.Print("No zone fits your level in Data/Zones.lua. Add or fix zones there.")
     return
+  end
+  local rt = Luna.state.route
+  if rt and rt.chapter then
+    Luna.Print(("Planned route: |cffb48cff%s|r%s"):format(
+      rt.chapter.label or rt.chapter.zone,
+      rt.chapter.tip and (" - " .. rt.chapter.tip) or ""))
   end
   Luna.Print("Best zones for you right now:")
   for i = 1, math.min(3, #list) do

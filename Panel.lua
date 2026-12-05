@@ -563,6 +563,75 @@ local function devToolsMenu(anchor)
   })
 end
 
+local function routeMenu(anchor)
+  local R = Luna.Ranking
+  Luna.Refresh()
+  local mode = R.RouteMode()
+  local ch, nextCh = R.ActiveChapter()
+  local choices = {}
+  if mode == "Planned" then
+    choices[#choices + 1] = {
+      text = ch and ("Active: " .. (ch.label or ch.zone)) or "Active: Dynamic fallback",
+      header = true,
+    }
+    choices[#choices + 1] = {
+      text = "Switch to Dynamic zone picking",
+      fn = function() R.SetRouteMode("Dynamic") end,
+    }
+    if ch then
+      local nextLabel = nextCh and (" -> " .. (nextCh.label or nextCh.zone)) or ""
+      choices[#choices + 1] = {
+        text = "Next chapter" .. (nextLabel ~= "" and (" |cff888888" .. nextLabel .. "|r") or ""),
+        fn = function() R.NextChapter() end,
+      }
+    end
+  else
+    choices[#choices + 1] = { text = "Dynamic (score-based)", header = true }
+    choices[#choices + 1] = {
+      text = "Switch to Planned 1-60 route",
+      fn = function() R.SetRouteMode("Planned") end,
+    }
+  end
+  if R.HasRouteOverrides() then
+    choices[#choices + 1] = {
+      text = "|cff66ccffReset route overrides|r",
+      fn = function() R.ResetRoute() end,
+    }
+  end
+
+  local eligible = R.EligibleChapters()
+  if #eligible > 0 then
+    choices[#choices + 1] = { text = "Chapters near your level", header = true }
+    local center = (Luna.state.route and Luna.state.route.index) or nil
+    if not center then
+      local lvl = Luna.PlanLevel()
+      center = 1
+      for i, e in ipairs(eligible) do
+        if lvl >= e.min - 1 and lvl <= e.max + 1 then center = i; break end
+      end
+    end
+    local startIdx = math.max(1, center - 2)
+    local stopIdx = math.min(#eligible, startIdx + 7)
+    if stopIdx - startIdx < 7 then
+      startIdx = math.max(1, stopIdx - 7)
+    end
+    for i = startIdx, stopIdx do
+      local e = eligible[i]
+      local cid = e.id
+      local isCur = (ch and ch.id == cid)
+      local isSkip = R.IsChapterSkipped(cid)
+      local dng = e.dungeon and (" |cff888888[" .. e.dungeon .. "]|r") or ""
+      local suffix = (isCur and " |cff40ff40(current)|r") or (isSkip and " |cff888888(skipped)|r") or ""
+      local label = isSkip and ("|cff888888" .. (e.label or e.zone) .. "|r") or (e.label or e.zone)
+      choices[#choices + 1] = {
+        text = label .. dng .. suffix,
+        fn = function() R.JumpToChapter(cid) end,
+      }
+    end
+  end
+  showChoices(anchor, "Leveling route", choices)
+end
+
 -- The Menu button: every action in one click.
 local function mainMenu(anchor)
   local function onOff(v) return v and "|cff40ff40ON|r" or "|cff888888off|r" end
@@ -575,6 +644,7 @@ local function mainMenu(anchor)
     { text = "Where to quest", header = true },
     { text = "Stay on a quest...", fn = function() questFocusMenu(anchor) end },
     { text = "Choose a zone...", fn = function() zoneMenu(anchor) end },
+    { text = "Leveling route (" .. Luna.Ranking.RouteMode() .. ")...", fn = function() routeMenu(anchor) end },
     { text = "Dungeons for your level...", fn = function() dungeonMenu(anchor) end },
     { text = nBuys > 0 and ("AH / Vendor buys (%d)..."):format(nBuys) or "AH / Vendor buys...",
       fn = function() shoppingMenu(anchor) end },
@@ -1048,7 +1118,6 @@ end
 --   "On your way to Wetlands, also hand in: Call of Fire"
 --   "Wetlands done - turn-in run: A, B, C"
 --   "7 finished quests in other zones - Luna hands them in when you leave Wetlands"
---   "Losing XP each level you gain: Call of Fire, Gearing Redridge"
 -- nil when there's nothing waiting.
 local function shortList(titles, max)
   local out = {}
@@ -1072,9 +1141,6 @@ local function backlogText()
   else
     line = ("|cff40ff40%d quest(s) waiting in other zones|r - Luna fits them in when you leave %s"):format(
       b.count, b.focus or "this zone")
-  end
-  if #b.urgent > 0 then
-    line = line .. "\n|cffff8040Losing XP each level you gain:|r " .. shortList(b.urgent, 3)
   end
   return line
 end
@@ -1102,16 +1168,27 @@ function P.Update()
     frame.zone:SetText("Focus: |cffd8c4ff" .. (fqTitle or ("Quest " .. fqID)) .. "|r")
     frame.reason:SetText("Staying on this quest only" .. DOT .. "click Unfocus when done")
   elseif top then
-    local range = (" |cff888888%d-%d|r"):format(top.zone.min, top.zone.max)
+    local zMin, zMax = top.zone.min, top.zone.max
+    if top.planned and top.chapter then
+      zMin, zMax = top.chapter.min, top.chapter.max
+    end
+    local range = (" |cff888888%d-%d|r"):format(zMin, zMax)
     if top.pinned then
       range = range .. " |cff66ccffstaying" .. (top.info.pinUntil and (" to " .. top.info.pinUntil) or "") .. "|r"
+    elseif top.planned then
+      range = range .. " |cffb48cffroute|r"
     end
     if top.info and top.info.here then
       frame.zone:SetText("|cffffd100" .. top.name .. "|r" .. range)
     else
       frame.zone:SetText("Go to |cffffd100" .. top.name .. "|r" .. range)
     end
-    frame.reason:SetText(zoneFacts(top))
+    local facts = zoneFacts(top)
+    if top.planned and top.chapter and top.chapter.tip then
+      local tipLine = "|cffb48cffRoute:|r " .. top.chapter.tip
+      facts = facts ~= "" and (facts .. "\n" .. tipLine) or tipLine
+    end
+    frame.reason:SetText(facts)
   else
     frame.zone:SetText("No zone fits - check Data\\Zones.lua")
     frame.reason:SetText("")
@@ -1202,6 +1279,8 @@ function P.Update()
     alert = "|cffff8040Bags almost full|r"
   elseif not prep and backlogText() then
     alert = backlogText()
+  elseif not prep and top and top.planned and (top.info.doable or 0) == 0 and Luna.Questie and Luna.Questie.ready then
+    alert = "|cffb48cffChapter looks clear - Menu > Leveling route > Next chapter|r"
   elseif not prep and Luna.Steps and Luna.Steps.DungeonCallout and Luna.Steps.DungeonCallout() then
     alert = Luna.Steps.DungeonCallout()
   elseif not prep and (qs.collapsedHeaders or 0) > 0 then
@@ -1311,7 +1390,7 @@ local settingsWin
 function P.ShowSettings()
   if not settingsWin then
     local w = CreateFrame("Frame", "LunaSettingsWindow", UIParent)
-    w:SetSize(320, 412)
+    w:SetSize(320, 438)
     w:SetPoint("CENTER")
     w:SetFrameStrata("DIALOG")
     w:SetClampedToScreen(true)
@@ -1357,6 +1436,8 @@ function P.ShowSettings()
       function() Luna.CycleStyle() end)
     addRow("Difficulty", function() return Luna.db.difficulty or "Normal" end,
       function() Luna.Ranking.CycleDifficulty() end)
+    addRow("Leveling route", function() return Luna.Ranking.RouteMode() end,
+      function() Luna.Ranking.ToggleRouteMode() end, function() return Luna.Ranking.RouteMode() == "Planned" end)
     addRow("Prioritize class quests", function() return onOff(Luna.db.prioritizeClassQuests ~= false) end,
       function() Luna.ToggleClassPriority() end, function() return Luna.db.prioritizeClassQuests ~= false end)
     addRow("Auto turn-in", function() return onOff(Luna.db.autoTurnIn) end,

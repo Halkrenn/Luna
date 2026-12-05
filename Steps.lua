@@ -41,7 +41,7 @@
       "Next time you're there". Same for objectives in another zone.
       That BACKLOG is handed in at natural moments (see step 2b): on the
       way when you travel, all at once when your zone is done or your log
-      is nearly full. Quests 5+ levels below you are urgent (losing XP).
+      is nearly full.
 
   Skipped (listed in /luna next, never suggested):
     * dungeon quests and group/elite quests unless you're in a group
@@ -77,7 +77,6 @@ S.BACKLOG_DETOUR = 600   -- travelling: a turn-in elsewhere joins the route if i
 S.MAX_TURNIN_RUN_YARDS = 2000 -- lone turn-in farther than this waits unless 2+ turn-ins share the zone or log is full
 S.CLASS_PULL_YARDS = 1500     -- pull in-log class quests onto the route only within this range (or current/focus zone)
 S.NEARBY_TURNIN_YARDS = 1000  -- keep nearby cross-border turn-ins on the active route
-S.XP_LOSS_GAP = 5        -- a quest this many levels below you loses XP each level: hand it in soon
 S.LOG_SPARE = 5          -- log within this many of full = turn-in run now
 S.BONUS_CLASS = 80       -- in-log class quests (totems, forms, pets...): high priority even when green/far
 S.STICKY_STEP_BONUS = 40 -- hysteresis (~320 yd) so the active step doesn't flip-flop while walking
@@ -1079,10 +1078,7 @@ function S.Compute()
   --       * ZONE DONE: nothing left to do here -> a turn-in run (all of them
   --         on this continent; the travel tip offers flights / hearth).
   --       * LOG FULL: almost no room for new quests -> turn-in run now.
-  --     Quests 5+ levels below you lose XP every level you gain: those count
-  --     as URGENT and are allowed a bigger detour.
   do
-    local lvl = c.level or 1
     local logFull = #(qs.list or {}) >= S.MAX_LOG - S.LOG_SPARE
     local pinned = Luna.Ranking and Luna.Ranking.PinnedZone() ~= nil
     local zoneDone = (#stops == 0 and #farFocus == 0 and not pinned)
@@ -1099,14 +1095,12 @@ function S.Compute()
       local zone = s.target and Loc.MapName(s.target.mapID) or "?"
       zoneCounts[zone] = (zoneCounts[zone] or 0) + 1
     end
-    local info = { count = #there, urgent = {}, zones = {}, moved = 0, movedPickups = 0, movedTurnIns = 0,
+    local info = { count = #there, zones = {}, moved = 0, movedPickups = 0, movedTurnIns = 0,
                    movedTitles = {}, mode = "later", focus = top and top.name or nil }
     local keep = {}
     for _, s in ipairs(there) do
       local q = s.quest
-      local losing = s.kind ~= "pickup" and q.level and q.level > 0 and lvl - q.level >= S.XP_LOSS_GAP
-      if losing then info.urgent[#info.urgent + 1] = q.title or "?" end
-      local urgent = losing or (prioClassQuests() and s.isClass) -- prioritized class quests are worth a bigger detour too
+      local extraDetour = (prioClassQuests() and s.isClass) and 400 or 0 -- prioritized class quests are worth a bigger detour
       local zone = s.target and Loc.MapName(s.target.mapID) or "?"
       info.zones[zone] = (info.zones[zone] or 0) + 1
       local wc, wx, wy
@@ -1120,11 +1114,11 @@ function S.Compute()
           take = dist(pw, w) <= S.MAX_TURNIN_RUN_YARDS or (zoneCounts[zone] or 0) >= 2
         elseif travelling and focusW and focusW.continent == pw.continent then
           local detour = dist(pw, w) + dist(w, focusW) - dist(pw, focusW)
-          take = detour <= S.BACKLOG_DETOUR + (urgent and 400 or 0)
+          take = detour <= S.BACKLOG_DETOUR + extraDetour
         end
       end
       if take and place(s) then
-        s.section, s.note = nil, (s.isClass and "class quest") or (losing and "losing XP - hand in soon") or "on the way"
+        s.section, s.note = nil, (s.isClass and "class quest") or "on the way"
         info.moved = info.moved + 1
         if s.kind == "pickup" then info.movedPickups = info.movedPickups + 1
         else info.movedTurnIns = info.movedTurnIns + 1 end

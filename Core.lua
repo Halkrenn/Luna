@@ -11,7 +11,7 @@
 local ADDON_NAME, Luna = ...
 _G.Luna = Luna -- also reachable in-game with /dump Luna.state (handy for debugging)
 
-Luna.VERSION = "0.9.13-beta"
+Luna.VERSION = "0.9.14-beta"
 Luna.REPO_URL = "https://github.com/Halkrenn/Luna"
 Luna.ISSUES_URL = "https://github.com/Halkrenn/Luna/issues/new"
 
@@ -31,6 +31,7 @@ Luna.DEFAULTS = {
   devMode = false,         -- /luna dev: reveals diagnostics, tuning, errors, and LunaDB recorder in Menu
   questStyle = "Balanced", -- Fastest / Balanced / Every Quest (used from Phase 2 on)
   difficulty = "Normal",   -- Relaxed / Normal / Push: plan 2 levels lower / as-is / 2 higher
+  routeMode = "Planned",   -- Planned (1-60 level-by-level chapters) or Dynamic (best zone by score)
   autoAccept = false,      -- Phase 3, OFF by default
   autoTurnIn = false,      -- Phase 3, OFF by default
   autoSellJunk = false,    -- Phase 3, OFF by default

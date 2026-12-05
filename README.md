@@ -15,7 +15,7 @@
 </p>
 
 ## What it does
-- **Best zone for your level:** Scores zones by your level, active quests, and travel distance (or pin one with **Stay**).
+- **Planned 1–60 route & zone ranking:** Follows a pre-planned 1–60 Alliance/Horde roadmap (including WoW: Forever's custom zones) with one-click switching to **Dynamic** score-based zone picking or pinning with **Stay**.
 - **Shortest quest route:** Orders turn-ins, objectives, and nearby pickups so you don't run back and forth.
 - **Map route & arrow:** Shows numbered pins on the World Map (`Click` to focus, `Shift-click` to skip) and an on-screen arrow.
 - **Travel help:** Suggests flight paths, boats, zeppelins, and hearthstone trips when heading to another zone.
@@ -41,6 +41,7 @@ Optional companion addons: **QuestieDB**, **WaypointUI**, **Auctionator**, **RXP
 | Command | What it does |
 |---|---|
 | `/luna` | Show or hide the panel |
+| `/luna guide [planned\|dynamic\|next\|reset\|list]` | View or control the 1–60 leveling route roadmap |
 | `/luna style speed\|balanced\|slow` | Change quest pacing |
 | `/luna stay [zone] [level]` | Stay in one zone (`/luna stay off` to clear) |
 | `/luna focus [quest \| off]` | Follow one quest and its chain |
